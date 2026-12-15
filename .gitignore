@@ -1,0 +1,8 @@
+node_modules/
+dist/
+out-test/
+*.vsix
+~$*
+Thumbs.db
+desktop.ini
+.DS_Store

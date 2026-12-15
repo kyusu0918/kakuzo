@@ -1,0 +1,362 @@
+{
+  "name": "kakuzo",
+  "displayName": "kakuzo（書くぞ）— 新人賞・公募のための原稿ツール",
+  "description": "小説の新人賞・公募に応募する人のための執筆支援：原稿用紙換算の枚数・今日の進捗・セリフの色分け・応募先の書式（何文字×何行、各賞の応募用フォーマット）でのプレビューとWord出力",
+  "version": "0.1.0",
+  "publisher": "kyusu0918",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "小説",
+    "原稿用紙",
+    "縦書き",
+    "応募原稿",
+    "執筆",
+    "新人賞",
+    "公募"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "kakuzo.openPreview",
+        "title": "プレビューを開く",
+        "category": "kakuzo",
+        "icon": "$(book)"
+      },
+      {
+        "command": "kakuzo.convertToWord",
+        "title": "原稿をWordに変換",
+        "category": "kakuzo"
+      },
+      {
+        "command": "kakuzo.convertToWordPick",
+        "title": "原稿をWordに変換（書式を選ぶ）",
+        "category": "kakuzo"
+      },
+      {
+        "command": "kakuzo.editPresets",
+        "title": "書式プリセットを編集（サイドバーを開く）",
+        "category": "kakuzo"
+      },
+      {
+        "command": "kakuzo.resetProgress",
+        "title": "今日の進捗をリセット",
+        "category": "kakuzo"
+      },
+      {
+        "command": "kakuzo.toggleDialogueColor",
+        "title": "セリフの色分けを切り替え",
+        "category": "kakuzo"
+      },
+      {
+        "command": "kakuzo.toggleFullWidthSpace",
+        "title": "全角スペースの表示を切り替え",
+        "category": "kakuzo"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "kakuzo.openPreview",
+          "when": "resourceExtname == .txt",
+          "group": "kakuzo@0"
+        },
+        {
+          "command": "kakuzo.convertToWord",
+          "when": "resourceExtname == .txt",
+          "group": "kakuzo@1"
+        },
+        {
+          "command": "kakuzo.convertToWordPick",
+          "when": "resourceExtname == .txt",
+          "group": "kakuzo@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "kakuzo.openPreview",
+          "when": "resourceExtname == .txt",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "kakuzo（書くぞ）",
+      "properties": {
+        "kakuzo.targetFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "**/原稿/**"
+          ],
+          "markdownDescription": "kakuzo の機能を使うフォルダ（ワークスペースからの相対パスの glob）。この中の `.txt` が原稿として扱われます。サイドバーの「設定」→「原稿のフォルダ名」でも変えられます。",
+          "order": 1
+        },
+        "kakuzo.dayBoundary": {
+          "type": "string",
+          "default": "00:00",
+          "pattern": "^([01]?\\d|2[0-3]):[0-5]\\d$",
+          "markdownDescription": "「今日」の区切り時刻（`HH:MM`）。`04:00` にすると、深夜3時に書いた分は前日の分として数えます。",
+          "order": 2
+        },
+        "kakuzo.showDialogueColor": {
+          "type": "boolean",
+          "default": true,
+          "description": "セリフ（「」『』〈〉）を括弧の種類ごとに色分けします。",
+          "order": 10
+        },
+        "kakuzo.showFullWidthSpace": {
+          "type": "boolean",
+          "default": true,
+          "description": "全角スペースを枠で囲んで表示します。",
+          "order": 15
+        },
+        "kakuzo.color.kagikakko": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "「」の色（例：`#2e7d32`）。空欄ならテーマに合わせた緑。",
+          "order": 11
+        },
+        "kakuzo.color.nijuKagikakko": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "『』の色。空欄ならテーマに合わせた青。",
+          "order": 12
+        },
+        "kakuzo.color.yamakakko": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "〈〉の色。空欄ならテーマに合わせた茶色。",
+          "order": 13
+        },
+        "kakuzo.color.rubyNotation": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "ルビの記法（`｜`、`《…》`）の色。空欄ならテーマに合わせた灰色。",
+          "order": 14
+        },
+        "kakuzo.color.fullWidthSpace": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "全角スペースの枠の色（例：`#a6a6a6`）。空欄ならテーマに合わせた灰色。",
+          "order": 16
+        },
+        "kakuzo.presets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "chars",
+              "lines"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "chars": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "lines": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "vertical": {
+                "type": "boolean",
+                "default": true
+              },
+              "font": {
+                "type": "string",
+                "default": "ＭＳ 明朝"
+              },
+              "marginMm": {
+                "type": "number",
+                "default": 25
+              },
+              "description": {
+                "type": "string",
+                "description": "サイドバーで書式を選んだときに出す説明"
+              }
+            }
+          },
+          "default": [
+            {
+              "name": "40字×30行",
+              "chars": 40,
+              "lines": 30,
+              "vertical": true,
+              "font": "ＭＳ 明朝",
+              "marginMm": 25,
+              "description": "純文学系の新人賞に多い書式です（新潮新人賞・文學界新人賞・文藝賞・太宰治賞など）"
+            },
+            {
+              "name": "42字×34行",
+              "chars": 42,
+              "lines": 34,
+              "vertical": true,
+              "font": "ＭＳ 明朝",
+              "marginMm": 25,
+              "description": "ライトノベル系の新人賞に多い書式です（電撃小説大賞・小学館ライトノベル大賞・GA文庫大賞など）"
+            },
+            {
+              "name": "40字×40行",
+              "chars": 40,
+              "lines": 40,
+              "vertical": true,
+              "font": "ＭＳ 明朝",
+              "marginMm": 25,
+              "description": "『このミステリーがすごい!』大賞などの書式です"
+            },
+            {
+              "name": "30字×40行",
+              "chars": 30,
+              "lines": 40,
+              "vertical": true,
+              "font": "ＭＳ 明朝",
+              "marginMm": 25,
+              "description": "江戸川乱歩賞・すばる文学賞などの書式です"
+            },
+            {
+              "name": "20字×20行",
+              "chars": 20,
+              "lines": 20,
+              "vertical": true,
+              "font": "ＭＳ 明朝",
+              "marginMm": 25,
+              "description": "400字詰原稿用紙と同じ書式です"
+            }
+          ],
+          "markdownDescription": "書式プリセットの一覧。`name`＝名前、`chars`＝1行の文字数、`lines`＝1ページの行数、`vertical`＝縦書きなら true、`font`＝フォント、`marginMm`＝余白（mm）、`description`＝説明。サイドバーの「設定」→「プリセット」で編集できます。",
+          "order": 20
+        },
+        "kakuzo.defaultPreset": {
+          "type": "string",
+          "default": "40字×30行",
+          "description": "新しいフォルダを開いたときに最初に選ばれるプリセットの名前。",
+          "order": 21
+        },
+        "kakuzo.overwrite": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "always"
+          ],
+          "default": "ask",
+          "description": "出力先に同じ名前の Word ファイルがあるときの動作。",
+          "order": 31,
+          "enumDescriptions": [
+            "上書きする前に確認する",
+            "確認せずに上書きする"
+          ]
+        },
+        "kakuzo.rubyAlign": {
+          "type": "string",
+          "enum": [
+            "distributeSpace",
+            "distributeLetter",
+            "center",
+            "left",
+            "right"
+          ],
+          "default": "distributeSpace",
+          "description": "Word に出力するときのルビの揃え方。",
+          "order": 30,
+          "enumDescriptions": [
+            "均等割り付け（両端に空きを入れる）",
+            "均等割り付け",
+            "中央",
+            "左（縦書きでは上）",
+            "右（縦書きでは下）"
+          ]
+        },
+        "kakuzo.formatFolder": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "応募用フォーマット（各賞が配布する Word ファイル）を置いたフォルダ。絶対パス、またはワークスペースからの相対パス。中の `.docx` がサイドバーの書式に「応募用フォーマット」として並びます。",
+          "order": 22
+        },
+        "kakuzo.preview.font": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "プレビューのフォント（CSS の `font-family` の書き方）。空欄なら明朝体。",
+          "order": 40
+        },
+        "kakuzo.rules": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "minPages": {
+                "type": "number",
+                "description": "枚数の下限（400字詰換算・空行込み）"
+              },
+              "maxPages": {
+                "type": "number",
+                "description": "枚数の上限（400字詰換算・空行込み）"
+              },
+              "minChars": {
+                "type": "number",
+                "description": "文字数の下限（スペースを含めない）"
+              },
+              "maxChars": {
+                "type": "number",
+                "description": "文字数の上限（スペースを含めない）"
+              }
+            }
+          },
+          "markdownDescription": "書式（プリセット・応募用フォーマット）の名前ごとの応募規定。サイドバーの「規定を編集…」で入力できます。例：`{ \"群像新人文学賞\": { \"minPages\": 70, \"maxPages\": 250 } }`",
+          "order": 23
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "kakuzo",
+          "title": "kakuzo（書くぞ）",
+          "icon": "resources/kakuzo.svg"
+        }
+      ]
+    },
+    "views": {
+      "kakuzo": [
+        {
+          "type": "webview",
+          "id": "kakuzo.panel",
+          "name": "kakuzo（書くぞ）"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "compile": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node esbuild.mjs --test && node --test out-test/core.test.js",
+    "package": "npx @vscode/vsce package"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "^0.8.15",
+    "jszip": "^3.10.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.85.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0"
+  }
+}
