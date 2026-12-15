@@ -5,6 +5,14 @@
   "version": "0.1.0",
   "publisher": "kyusu0918",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kyusu0918/kakuzo.git"
+  },
+  "homepage": "https://github.com/kyusu0918/kakuzo#readme",
+  "bugs": {
+    "url": "https://github.com/kyusu0918/kakuzo/issues"
+  },
   "private": true,
   "engines": {
     "vscode": "^1.85.0"
