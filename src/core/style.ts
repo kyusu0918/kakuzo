@@ -30,6 +30,11 @@ const INDENT_FREE = new Set([..."「『（〈《【〔“‘(―—…"]);
 /** シーンの区切りとして一行だけで置く記号 */
 const SEPARATOR = /^[\s　]*[＊*◇◆□■◎☆★○●◯♢♦※・]+(?:[\s　]*[＊*◇◆□■◎☆★○●◯♢♦※・]+)*[\s　]*$/;
 
+/** 「（了）」「＜完＞」「終」のような、原稿の終わりの印だけの行 */
+export function isEndMarkLine(line: string): boolean {
+  return /^[\s\u3000]*[（(〈＜<《【［\[「『〔]?[了完終][）)〉＞>》】］\]」』〕]?[\s\u3000]*$/.test(line);
+}
+
 export function isSeparatorLine(line: string): boolean {
   return SEPARATOR.test(line);
 }
@@ -81,7 +86,7 @@ export function checkStyle(text: string, enabled: ReadonlySet<StyleRule>): Style
     }
     if (enabled.has("indent")) {
       const first = line[0];
-      if (line.trim() !== "" && first !== "　" && !INDENT_FREE.has(first) && !isSeparatorLine(line)) {
+      if (line.trim() !== "" && first !== "　" && !INDENT_FREE.has(first) && !isSeparatorLine(line) && !isEndMarkLine(line)) {
         issues.push({
           rule: "indent",
           line: n,

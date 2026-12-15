@@ -246,7 +246,7 @@ test("format: 本文の目印", () => {
 
 import { deadlineInfo, judgePageRule } from "../src/core/rules";
 import { formatPages, formatSignedPages, sheetNumber, genkoOf } from "../src/core/count";
-import { checkStyle, STYLE_RULES } from "../src/core/style";
+import { isEndMarkLine, checkStyle, STYLE_RULES } from "../src/core/style";
 import { splitScenes } from "../src/core/scenes";
 
 test("deadlineInfo: 締切までの日数", () => {
@@ -440,4 +440,11 @@ test("禁則処理：フォーマットの設定ごとの動き（Word 2019 の 
   assert.deepEqual(lens(F(30) + "、" + F(5), subaru), [29, 7]);
   assert.deepEqual(lens(F(29) + "。」", subaru), [31]); // 行末の「。」」は詰めて入る
   assert.deepEqual(lens(P("あ、", 36), subaru), [32, 4]);
+});
+
+test("終わりの印の行は一字下げのチェックから外す", () => {
+  for (const l of ["（了）", "<了>", "＜了＞", "〈完〉", "了", "　（終）", "(完)"]) assert.ok(isEndMarkLine(l), l);
+  for (const l of ["了解した。", "（了）と書いた", "完全", ""]) assert.ok(!isEndMarkLine(l), l);
+  const issues = checkStyle("　本文。\n（了）\n<了>\n＜完＞", new Set(["indent"]) as any);
+  assert.equal(issues.filter((i: any) => i.rule === "indent").length, 0);
 });

@@ -4,6 +4,7 @@
   "description": "小説の新人賞・公募に応募する人のための執筆支援：原稿用紙換算の枚数・今日の進捗・セリフの色分け・応募先の書式（何文字×何行、各賞の応募用フォーマット）でのプレビューとWord出力",
   "version": "0.2.1",
   "publisher": "kyusu0918",
+  "icon": "images/icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",
