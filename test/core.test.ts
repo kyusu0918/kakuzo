@@ -225,11 +225,13 @@ test("format: 書式の推定（群像・すばる・文學界の値）", () => 
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const sect = (s: string) => new DOMParser().parseFromString(`<w:sectPr ${W}>${s}</w:sectPr>`, "text/xml").documentElement;
   const gunzo = sect('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="1701" w:right="1985" w:bottom="1701" w:left="1701"/><w:textDirection w:val="tbRl"/><w:docGrid w:type="lines" w:linePitch="360"/>');
-  assert.deepEqual(gridFromSection(gunzo as any, 10.5), { chars: 40, lines: 36, vertical: true, fontPt: 10.5 });
+  const pick = (g: any) => ({ chars: g.chars, setChars: g.setChars, lines: g.lines, vertical: g.vertical, fontPt: g.fontPt });
+  assert.deepEqual(pick(gridFromSection(gunzo as any, 10.5)), { chars: 40, setChars: undefined, lines: 36, vertical: true, fontPt: 10.5 });
   const subaru = sect('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="2608" w:right="1418" w:bottom="2608" w:left="1418"/><w:textDirection w:val="tbRl"/><w:docGrid w:type="linesAndChars" w:linePitch="349" w:charSpace="409"/>');
-  assert.deepEqual(gridFromSection(subaru as any, 11), { chars: 30, lines: 40, vertical: true, fontPt: 11 });
+  assert.deepEqual(pick(gridFromSection(subaru as any, 11)), { chars: 30, setChars: undefined, lines: 40, vertical: true, fontPt: 11 });
   const bungakukai = sect('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="2041" w:right="1236" w:bottom="1236" w:left="1418"/><w:textDirection w:val="tbRl"/><w:docGrid w:type="linesAndChars" w:linePitch="472" w:charSpace="1172"/>');
-  assert.deepEqual(gridFromSection(bungakukai as any, 10.5), { chars: 40, lines: 30, vertical: true, fontPt: 10.5 });
+  // 文學界は字送り 215.72twip で、Word 2019 でも1行40字が入る（PDF で確かめた）
+  assert.deepEqual(pick(gridFromSection(bungakukai as any, 10.5)), { chars: 40, setChars: undefined, lines: 30, vertical: true, fontPt: 10.5 });
 });
 
 test("format: 本文の目印", () => {
@@ -240,4 +242,202 @@ test("format: 本文の目印", () => {
   );
   const ps = Array.from(doc.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "p") as any) as any[];
   assert.deepEqual(findPlaceholder(ps), { index: 2, kind: "guide" });
+});
+
+import { deadlineInfo, judgePageRule } from "../src/core/rules";
+import { formatPages, formatSignedPages, sheetNumber, genkoOf } from "../src/core/count";
+import { checkStyle, STYLE_RULES } from "../src/core/style";
+import { splitScenes } from "../src/core/scenes";
+
+test("deadlineInfo: 締切までの日数", () => {
+  const now = new Date(2027, 2, 25, 16, 30); // 2027-03-25 16:30
+  assert.equal(deadlineInfo("2027-03-31", now)!.message, "あと6日");
+  assert.equal(deadlineInfo("2027-03-31", now)!.status, "near");
+  assert.equal(deadlineInfo("2027-03-31", now)!.statusText, "3月31日（水）締切・あと6日");
+  assert.equal(deadlineInfo("2027-03-31T17:00", now)!.statusText, "3月31日（水）17:00締切・あと6日");
+  assert.equal(deadlineInfo("2027-03-31T17:00", now)!.dateText, "2027年3月31日（水）17:00");
+  assert.equal(deadlineInfo("2027-03-25", now)!.statusText, "今日が締切");
+  assert.equal(deadlineInfo("2027-03-25T17:00", now)!.statusText, "今日 17:00締切");
+  assert.equal(deadlineInfo("2027-03-25T16:00", now)!.message, "締切を過ぎました");
+  assert.equal(deadlineInfo("2027-03-25T16:00", now)!.status, "over");
+  assert.equal(deadlineInfo("2027-03-24", now)!.statusText, "締切を過ぎました（3月24日（水））");
+  assert.equal(deadlineInfo("2027-04-30", now)!.status, "ok");
+  assert.equal(deadlineInfo("2027-02-30", now), undefined);
+  assert.equal(deadlineInfo("2027-03-31T25:00", now), undefined);
+  assert.equal(deadlineInfo(undefined, now), undefined);
+});
+
+test("頁数：書式での枚数と規定", () => {
+  assert.equal(formatPages(242, 30), "8頁2行");
+  assert.equal(sheetNumber(401, 20), 21);
+  assert.equal(sheetNumber(400, 20), 20);
+  assert.equal(sheetNumber(0, 20), 1);
+  assert.equal(formatSignedPages(-12, 34), "−0頁12行");
+  // 40字の行を100行 → 40字×30行で3頁10行、400字詰では200行＝10枚
+  const m = { genkoLines: 200, formatLines: 100 };
+  const fmt = judgePageRule(m, { minPages: 4, pageUnit: "format" }, { chars: 40, lines: 30 })!;
+  assert.deepEqual([fmt.label, fmt.value, fmt.range, fmt.res.message], ["頁数", "3頁10行", "4頁以上", "下限まであと20行"]);
+  const genko = judgePageRule(m, { minPages: 4 }, { chars: 40, lines: 30 })!;
+  assert.deepEqual([genko.label, genko.value, genko.res.status], ["枚数", "10枚0行", "ok"]);
+  assert.equal(judgePageRule(m, {}, undefined), undefined);
+});
+
+test("今日の進捗：書式での増減", () => {
+  const book = new ProgressBook({ version: 2, day: "2027-03-25", base: {} });
+  book.baseline("a", { chars: 80, genkoLines: 4, lengths: [40, 40] }, false);
+  // 40字の行が2行 → 5行に（40字×30行で+3行）
+  assert.equal(book.formatDiff("a", { chars: 200, genkoLines: 10, lengths: [40, 40, 40, 40, 40] }, 40), 3);
+  // 古い基準値（各行の文字数がない）では出さない
+  book.reset("b", { chars: 0, genkoLines: 0 });
+  assert.equal(book.formatDiff("b", { chars: 1, genkoLines: 1, lengths: [1] }, 40), undefined);
+});
+
+test("checkStyle: 原稿作法", () => {
+  const all = new Set(STYLE_RULES.map((r) => r.id));
+  const rules = (t: string) => checkStyle(t, all).map((i) => i.rule);
+  // 問題のない文
+  assert.deepEqual(rules("　そうか……と思った――。"), []);
+  assert.deepEqual(rules("「本当？　嘘でしょ！」"), []);
+  assert.deepEqual(rules("「え！？」"), []);
+  assert.deepEqual(rules("　何だって？"), []);
+  assert.deepEqual(rules("＊"), []);
+  assert.deepEqual(rules(""), []);
+  // 引っかかる文
+  assert.deepEqual(rules("　そうか…と思った"), ["ellipsis"]);
+  assert.deepEqual(rules("　あ―――"), ["ellipsis"]);
+  assert.deepEqual(rules("「本当？嘘でしょ」"), ["spaceAfterMark"]);
+  assert.deepEqual(rules("「行こう。」"), ["periodBeforeBracket"]);
+  assert.deepEqual(rules("今日は晴れ。"), ["indent"]);
+  assert.deepEqual(rules("　本当!?"), ["halfWidth"]);
+  assert.deepEqual(rules("　まあ..."), ["halfWidth"]);
+  // 直し方
+  const fix = (t: string) => checkStyle(t, all)[0].fix;
+  assert.equal(fix("　そうか…と"), "……");
+  assert.equal(fix("「本当？嘘」"), "？　");
+  assert.equal(fix("「行こう。」"), "");
+  assert.equal(fix("今日"), "　今");
+  assert.equal(fix("　本当!?"), "！？");
+  // 選んだ項目だけ
+  assert.deepEqual(checkStyle("今日は…", new Set(["ellipsis"] as const)).map((i) => i.rule), ["ellipsis"]);
+});
+
+test("splitScenes: 空行と記号の行で区切る", () => {
+  const text = "　一つ目の文。続き。\n　二行目\n\n\n「二つ目」\n＊\n　｜漢字《かんじ》で始まる三つ目の場面がとても長い文章になっている場合。\n";
+  const s = splitScenes(text);
+  assert.equal(s.length, 3);
+  assert.deepEqual([s[0].startLine, s[0].endLine, s[0].head], [0, 1, "一つ目の文。"]);
+  assert.equal(s[0].chars, 12);
+  assert.deepEqual([s[1].startLine, s[1].endLine, s[1].head], [4, 4, "「二つ目」"]);
+  assert.equal(s[2].startLine, 6);
+  assert.equal(s[2].head, "漢字で始まる三つ目の場面がとても長い文章になって…");
+});
+
+import { countWrappedLines as cwl, hangPositions } from "../src/core/count";
+import { wrappedRows, breakUnits, unitsOf, STANDARD_NO_START, STANDARD_NO_END } from "../src/core/linebreak";
+
+test("禁則処理：Word の既定に合わせる", () => {
+  const rows = (line: string, n: number) => {
+    const u = unitsOf(line);
+    const st = breakUnits(u, n);
+    return st.map((from, k) => u.slice(from, st[k + 1] ?? u.length).map((x) => x.first).join(""));
+  };
+  // 句読点のぶら下げ
+  assert.deepEqual(rows("あいうえお。かきくけこ、", 5), ["あいうえお。", "かきくけこ、"]);
+  assert.equal(wrappedRows("あいうえお。", 5), 1);
+  // ぶら下げは1字だけ。2つ目の句読点は追い出しで前の字ごと次の行へ
+  assert.deepEqual(rows("あいうえお。。", 5), ["あいうえ", "お。。"]);
+  // 行頭禁則：「？」「」」が行頭に来るなら、前の字を送る
+  assert.deepEqual(rows("あいうえおか？", 6), ["あいうえお", "か？"]);
+  // 閉じ括弧は、ちょうど埋まった行に追い込む
+  assert.deepEqual(rows("「あいうえ」と", 5), ["「あいうえ」", "と"]);
+  // 行末禁則：始め括弧で終わらない
+  assert.deepEqual(rows("あいうえ「お」", 5), ["あいうえ", "「お」"]);
+  // ルビ付きの親文字は分けない
+  assert.deepEqual(rows("あいう｜漢字《かんじ》え", 4), ["あいう", "漢え"]);
+  // 古い数え方（今日の進捗の概算）：ぶら下げだけ
+  assert.equal(cwl([12], 5), 3);
+  assert.equal(cwl([12], 5, [hangPositions("あいうえお。かきくけこ、")]), 2);
+});
+
+test("プレビューも同じ禁則処理で折り返す", () => {
+  const html = manuscriptPages("あいうえおか？きく", 6, 10, false)[0].html;
+  assert.equal((html.match(/class="vl"/g) || []).length, 2);
+  const hang = manuscriptPages("あいうえお。", 5, 10, false)[0].html;
+  assert.match(hang, /<span class="hang">。<\/span>/);
+});
+
+test("400字詰換算の禁則処理（設定でオン・オフ）", () => {
+  // 20字でちょうど埋まった後の「。」：禁則なしなら2行、ぶら下げると1行
+  const text = "あ".repeat(20) + "。";
+  const m = measure(text);
+  assert.equal(m.genkoLines, 2);
+  assert.equal(m.genkoKinsoku, 1);
+  assert.equal(genkoOf(m, false), 2);
+  assert.equal(genkoOf(m, true), 1);
+  // 古い記録（禁則処理の数がない）では禁則なしの数を使う
+  assert.equal(genkoOf({ genkoLines: 5 }, true), 5);
+  assert.equal(estimate(text, 40, 30, true).genkoLines, 1);
+});
+
+test("禁則処理：Word 2019 の試験結果（42字×34行）と同じになる", () => {
+  const F = (k: number) => "あ".repeat(k);
+  const P = (u: string, k: number) => [...u.repeat(k)].slice(0, k).join("");
+  const lens = (line: string) => {
+    const u = unitsOf(line);
+    const st = breakUnits(u, 42);
+    return st.map((from, k) => (st[k + 1] ?? u.length) - from);
+  };
+  assert.deepEqual(lens(F(42) + "」"), [43]); // 1 閉じ括弧は追い込み
+  assert.deepEqual(lens("「" + F(41) + "」"), [43]); // 2
+  assert.deepEqual(lens("「" + P("ああああ、", 41) + "」"), [43]); // 3
+  assert.deepEqual(lens(F(42) + "？"), [41, 2]); // 4 ？は追い出し
+  assert.deepEqual(lens(P("ああああ、", 42) + "？"), [41, 2]); // 5
+  assert.deepEqual(lens(F(42) + "！"), [41, 2]); // 6
+  assert.deepEqual(lens(F(42) + "』"), [43]); // 7
+  assert.deepEqual(lens(F(42) + "）"), [43]); // 8
+  assert.deepEqual(lens(F(41) + "。」"), [43]); // 9
+  assert.deepEqual(lens(F(42) + "、" + F(5)), [43, 5]); // 10 ぶら下げ
+  assert.deepEqual(lens(F(42) + "、、" + F(5)), [41, 8]); // 11
+  assert.deepEqual(lens(F(42) + "ょう" + F(3)), [42, 5]); // 12 小さい字は行頭に来てよい
+  assert.deepEqual(lens(F(42) + "ーー" + F(3)), [42, 5]); // 13
+  assert.deepEqual(lens(F(41) + "……" + F(3)), [41, 5]); // 14 ……は分けない
+  assert.deepEqual(lens(F(41) + "「" + F(3) + "」"), [41, 5]); // 15
+  assert.deepEqual(lens("「" + P("ああああ？　", 41) + "」"), [43]); // 16
+  assert.deepEqual(lens(P("ああああ？　", 42) + "？"), [39, 4]); // 17 「あ？　？」が次の行へ
+});
+
+test("禁則処理：フォーマットの設定ごとの動き（Word 2019 の PDF で確かめた結果）", () => {
+  const F = (k: number) => "あ".repeat(k);
+  const P = (u: string, k: number) => [...u.repeat(k)].slice(0, k).join("");
+  const lens = (line: string, wrap: any) => {
+    const u = unitsOf(line);
+    const st = breakUnits(u, wrap);
+    return st.map((from, k) => (st[k + 1] ?? u.length) - from);
+  };
+  // 群像新人文学賞：行数だけのグリッド、句読点を詰める、ぶら下げあり
+  const gunzo = {
+    chars: 40,
+    capacity: 8504 / 210,
+    rules: { hang: true, compressPunct: true, charGrid: false, gridExtra: 0, noStart: STANDARD_NO_START, noEnd: STANDARD_NO_END },
+  };
+  assert.deepEqual(lens(F(40) + "」", gunzo), [41]);
+  assert.deepEqual(lens(P("あ、", 46), gunzo), [42, 4]); // 、を詰めて42字。ぶら下げはしない
+  assert.deepEqual(lens(F(39) + "……" + F(3), gunzo), [40, 4]); // ……は分かれる
+  // すばる文学賞：文字数も指定するグリッド、句読点を詰める、ぶら下げなし、独自の禁則文字
+  const subaru = {
+    chars: 30,
+    capacity: 6690 / 222,
+    rules: {
+      hang: false,
+      compressPunct: true,
+      charGrid: true,
+      gridExtra: 2 / 222,
+      noStart: "!),.?]}、。〉》」』】〕！），．？］｝｡｣､ﾞﾟ",
+      noEnd: "([{〈《「『【〔（［｛｢",
+    },
+  };
+  assert.deepEqual(lens(F(30) + "」", subaru), [29, 2]); // ぶら下げも押し込みもしない
+  assert.deepEqual(lens(F(30) + "、" + F(5), subaru), [29, 7]);
+  assert.deepEqual(lens(F(29) + "。」", subaru), [31]); // 行末の「。」」は詰めて入る
+  assert.deepEqual(lens(P("あ、", 36), subaru), [32, 4]);
 });

@@ -2,11 +2,11 @@
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { estimate, formatGenko, formatNumber, GENKO_LINES, measure } from "./core/count";
+import { estimate, formatGenko, formatNumber, genkoOf, GENKO_LINES, measure } from "./core/count";
 import { buildDocx, computeLayout, Preset } from "./core/docx";
 import { fillFormat } from "./core/format";
 import { splitLines } from "./core/text";
-import { overwriteMode, presets, rubyAlign } from "./config";
+import { genkoKinsoku, overwriteMode, presets, rubyAlign } from "./config";
 import { gridOf, Output, Selection } from "./selection";
 import { isTargetDocument } from "./target";
 import { log } from "./log";
@@ -37,7 +37,7 @@ export function toFullWidthDigits(s: string): string {
 
 /** 表紙に入れる枚数（空行込みの換算を切り上げた整数＋「枚」） */
 export function coverPages(text: string): string {
-  return toFullWidthDigits(`${Math.ceil(measure(text).genkoLines / GENKO_LINES)}`) + "枚";
+  return toFullWidthDigits(`${Math.ceil(genkoOf(measure(text), genkoKinsoku()) / GENKO_LINES)}`) + "枚";
 }
 
 /** パネルで選んでいる書式で変換（パネルを使っていなければ既定のプリセット） */
@@ -154,7 +154,7 @@ export async function convertDocument(doc: vscode.TextDocument, output: Output, 
   }
 
   const grid = gridOf(output)!;
-  const est = estimate(text, grid.chars, grid.lines);
+  const est = estimate(text, grid, grid.lines, genkoKinsoku());
   const head =
     output.kind === "preset" ? describePreset(output.preset) : `${output.name}（推定 ${grid.chars}字×${grid.lines}行）`;
   const summary =

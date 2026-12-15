@@ -2,7 +2,7 @@
   "name": "kakuzo",
   "displayName": "kakuzo（書くぞ）— 新人賞・公募のための原稿ツール",
   "description": "小説の新人賞・公募に応募する人のための執筆支援：原稿用紙換算の枚数・今日の進捗・セリフの色分け・応募先の書式（何文字×何行、各賞の応募用フォーマット）でのプレビューとWord出力",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "publisher": "kyusu0918",
   "license": "MIT",
   "repository": {
@@ -109,15 +109,21 @@
           "default": [
             "**/原稿/**"
           ],
-          "markdownDescription": "kakuzo の機能を使うフォルダ（ワークスペースからの相対パスの glob）。この中の `.txt` が原稿として扱われます。サイドバーの「設定」→「原稿のフォルダ名」でも変えられます。",
+          "markdownDescription": "kakuzo の機能を使うフォルダを、ワークスペースからの相対パスの glob で指定します。この中の `.txt` が原稿として扱われます。サイドバーの「設定」→「原稿のフォルダ名」でも変えられます。",
           "order": 1
         },
         "kakuzo.dayBoundary": {
           "type": "string",
           "default": "00:00",
           "pattern": "^([01]?\\d|2[0-3]):[0-5]\\d$",
-          "markdownDescription": "「今日」の区切り時刻（`HH:MM`）。`04:00` にすると、深夜3時に書いた分は前日の分として数えます。",
+          "markdownDescription": "「今日」の区切り時刻を `HH:MM` で指定します。`04:00` にすると、深夜3時に書いた分は前日の分として数えます。",
           "order": 2
+        },
+        "kakuzo.genkoKinsoku": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "400字詰換算（○枚○行）でも、行頭の句読点のぶら下げなどの禁則処理をして数えます。オンにすると原稿用紙の書き方に近い数え方になります。オフのときは禁則処理をせず、20字ごとに機械的に折り返して数えます。選んでいる書式での頁数は、Word と同じく常に禁則処理をして数えます。",
+          "order": 3
         },
         "kakuzo.showDialogueColor": {
           "type": "boolean",
@@ -134,7 +140,7 @@
         "kakuzo.color.kagikakko": {
           "type": "string",
           "default": "",
-          "markdownDescription": "「」の色（例：`#2e7d32`）。空欄ならテーマに合わせた緑。",
+          "markdownDescription": "「」の色。`#2e7d32` のように指定します。空欄ならテーマに合わせた緑。",
           "order": 11
         },
         "kakuzo.color.nijuKagikakko": {
@@ -158,7 +164,7 @@
         "kakuzo.color.fullWidthSpace": {
           "type": "string",
           "default": "",
-          "markdownDescription": "全角スペースの枠の色（例：`#a6a6a6`）。空欄ならテーマに合わせた灰色。",
+          "markdownDescription": "全角スペースの枠の色。`#a6a6a6` のように指定します。空欄ならテーマに合わせた灰色。",
           "order": 16
         },
         "kakuzo.presets": {
@@ -247,7 +253,7 @@
               "description": "400字詰原稿用紙と同じ書式です"
             }
           ],
-          "markdownDescription": "書式プリセットの一覧。`name`＝名前、`chars`＝1行の文字数、`lines`＝1ページの行数、`vertical`＝縦書きなら true、`font`＝フォント、`marginMm`＝余白（mm）、`description`＝説明。サイドバーの「設定」→「プリセット」で編集できます。",
+          "markdownDescription": "書式プリセットの一覧。`name`＝名前、`chars`＝1行の文字数、`lines`＝1ページの行数、`vertical`＝縦書きなら true、`font`＝フォント、`marginMm`＝余白のミリ数、`description`＝説明。サイドバーの「設定」→「プリセット」で編集できます。",
           "order": 20
         },
         "kakuzo.defaultPreset": {
@@ -299,7 +305,7 @@
         "kakuzo.preview.font": {
           "type": "string",
           "default": "",
-          "markdownDescription": "プレビューのフォント（CSS の `font-family` の書き方）。空欄なら明朝体。",
+          "markdownDescription": "プレビューのフォント。CSS の `font-family` の書き方で指定します。空欄なら明朝体。",
           "order": 40
         },
         "kakuzo.rules": {
@@ -310,11 +316,23 @@
             "properties": {
               "minPages": {
                 "type": "number",
-                "description": "枚数の下限（400字詰換算・空行込み）"
+                "description": "枚数の下限（pageUnit の単位。空行込み）"
               },
               "maxPages": {
                 "type": "number",
-                "description": "枚数の上限（400字詰換算・空行込み）"
+                "description": "枚数の上限（pageUnit の単位。空行込み）"
+              },
+              "pageUnit": {
+                "type": "string",
+                "enum": [
+                  "format",
+                  "genko"
+                ],
+                "enumDescriptions": [
+                  "その書式（何文字×何行）の頁数",
+                  "400字詰換算の枚数"
+                ],
+                "description": "枚数の規定の単位（省略時は400字詰換算の枚数）"
               },
               "minChars": {
                 "type": "number",
@@ -323,11 +341,46 @@
               "maxChars": {
                 "type": "number",
                 "description": "文字数の上限（スペースを含めない）"
+              },
+              "deadline": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2})?$",
+                "description": "締切（YYYY-MM-DD、時刻があれば YYYY-MM-DDTHH:MM）"
               }
             }
           },
-          "markdownDescription": "書式（プリセット・応募用フォーマット）の名前ごとの応募規定。サイドバーの「規定を編集…」で入力できます。例：`{ \"群像新人文学賞\": { \"minPages\": 70, \"maxPages\": 250 } }`",
+          "markdownDescription": "書式（プリセット・応募用フォーマット）の名前ごとの応募規定と締切。サイドバーの「規定を編集…」で入力できます。例：`{ \"〇〇小説賞\": { \"minPages\": 80, \"maxPages\": 130, \"pageUnit\": \"format\", \"deadline\": \"2027-03-31T17:00\" } }`",
           "order": 23
+        },
+        "kakuzo.check.ellipsis": {
+          "type": "boolean",
+          "default": true,
+          "description": "原稿作法チェック：「…」「―」が奇数個のとき（「……」「――」のように偶数個で書く）に知らせる",
+          "order": 50
+        },
+        "kakuzo.check.spaceAfterMark": {
+          "type": "boolean",
+          "default": true,
+          "description": "原稿作法チェック：「！」「？」の後に全角スペースがないとき（閉じ括弧の前と行末は除く）に知らせる",
+          "order": 51
+        },
+        "kakuzo.check.periodBeforeBracket": {
+          "type": "boolean",
+          "default": true,
+          "description": "原稿作法チェック：閉じ括弧（」』）の直前に「。」があるときに知らせる",
+          "order": 52
+        },
+        "kakuzo.check.indent": {
+          "type": "boolean",
+          "default": true,
+          "description": "原稿作法チェック：段落の頭が一字下げ（全角スペース）になっていないとき（括弧などで始まる行は除く）に知らせる",
+          "order": 53
+        },
+        "kakuzo.check.halfWidth": {
+          "type": "boolean",
+          "default": true,
+          "description": "原稿作法チェック：半角の「!」「?」「...」があるときに知らせる",
+          "order": 54
         }
       }
     },

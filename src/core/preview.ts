@@ -1,5 +1,6 @@
-// プレビューの本文HTMLを作る（仕様書 9章）。vscode に依存しない
+// プレビューの本文HTMLを作る。仕様書 9章。vscode に依存しない
 import { BracketKind, dialogueSpans } from "./dialogue";
+import { breakUnits, type Wrap } from "./linebreak";
 import { rubyHits, splitLines } from "./text";
 
 const CLASS: Record<BracketKind, string> = { kagikakko: "k1", nijuKagikakko: "k2", yamakakko: "k3" };
@@ -12,6 +13,9 @@ function esc(s: string): string {
 interface Piece {
   html: string;
   len: number;
+  /** 最初と最後の文字（禁則処理に使う） */
+  first: string;
+  last: string;
 }
 
 function pieces(line: string, color: boolean): Piece[] {
@@ -27,7 +31,7 @@ function pieces(line: string, color: boolean): Piece[] {
     while (i < to) {
       const cp = line.codePointAt(i)!;
       const ch = String.fromCodePoint(cp);
-      out.push({ html: wrap(esc(ch), kindAt[i]), len: 1 });
+      out.push({ html: wrap(esc(ch), kindAt[i]), len: 1, first: ch, last: ch });
       i += ch.length;
     }
   };
@@ -35,7 +39,8 @@ function pieces(line: string, color: boolean): Piece[] {
     pushText(pos, h.start);
     const baseStart = h.explicit ? h.start + 1 : h.start;
     const html = `<ruby>${esc(h.base)}<rt>${esc(h.ruby)}</rt></ruby>`;
-    out.push({ html: wrap(html, kindAt[baseStart]), len: [...h.base].length });
+    const base = [...h.base];
+    out.push({ html: wrap(html, kindAt[baseStart]), len: base.length, first: base[0], last: base[base.length - 1] });
     pos = h.end;
   }
   pushText(pos, line.length);
@@ -58,27 +63,32 @@ export interface ManuscriptPage {
 
 /**
  * 応募書式表示：N字で折り返し、M行ごとにページを分ける。
- * 折り返しは計数エンジンと同じく禁則を考えない。ルビ付きのかたまりは途中で分けない
+ * 折り返しは、句読点のぶら下げと行頭・行末禁則の追い出しをして、Word と同じ禁則処理をする。
+ * ルビ付きのかたまりは途中で分けない。linebreak.ts を参照
  */
-export function manuscriptPages(text: string, chars: number, lines: number, color: boolean): ManuscriptPage[] {
+export function manuscriptPages(text: string, wrap: number | Wrap, lines: number, color: boolean): ManuscriptPage[] {
+  const chars = typeof wrap === "number" ? wrap : wrap.chars;
   const visual: { line: number; html: string }[] = [];
   splitLines(text).forEach((l, i) => {
     if (l === "") {
       visual.push({ line: i, html: "" });
       return;
     }
-    let cur = "";
-    let used = 0;
-    for (const p of pieces(l, color)) {
-      if (used > 0 && used + p.len > chars) {
-        visual.push({ line: i, html: cur });
-        cur = "";
-        used = 0;
-      }
-      cur += p.html;
-      used += p.len;
-    }
-    visual.push({ line: i, html: cur });
+    const ps = pieces(l, color);
+    const starts = breakUnits(ps, wrap);
+    starts.forEach((from, k) => {
+      const to = k + 1 < starts.length ? starts[k + 1] : ps.length;
+      // 書式の文字数を超えた分（ぶら下げた句読点）は、行の外に出す
+      let used = 0;
+      const html = ps
+        .slice(from, to)
+        .map((p) => {
+          used += p.len;
+          return used > chars ? `<span class="hang">${p.html}</span>` : p.html;
+        })
+        .join("");
+      visual.push({ line: i, html });
+    });
   });
   const pages: ManuscriptPage[] = [];
   for (let k = 0; k < visual.length; k += lines) {

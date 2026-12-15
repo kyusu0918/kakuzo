@@ -104,7 +104,7 @@ export class Preview implements vscode.Disposable {
     }
     const { chars, lines, vertical } = grid;
     panel.title = `プレビュー：${name}`;
-    const pages = manuscriptPages(text, chars, lines, colorOn);
+    const pages = manuscriptPages(text, grid, lines, colorOn);
     const body = pages
       .map((p, i) => `<section class="page"><div class="sheet">${p.html}</div><div class="no">${i + 1}</div></section>`)
       .join("");
@@ -171,11 +171,9 @@ function shell(webview: vscode.Webview): string {
   .k1 { color: var(--k1); } .k2 { color: var(--k2); } .k3 { color: var(--k3); }
   rt { color: #555; font-size: 0.5em; }
 
-  /* ページを並べる。縦書きは右から左、横書きは左から右 */
-  .manuscript #scroll { direction: rtl; }
-  .manuscript.horizontal #scroll { direction: ltr; }
-  .manuscript #doc { display: flex; gap: 24px; padding: 24px; width: max-content; align-items: flex-start; }
-  .page { direction: ltr; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  /* ページはWordと同じく上から下へ並べ、下へスクロールして読む */
+  .manuscript #doc { display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 24px; min-width: max-content; box-sizing: border-box; }
+  .page { display: flex; flex-direction: column; align-items: center; gap: 6px; }
   .sheet { background: #fbf8f1; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); padding: 28px; font-size: 15px; line-height: 1.75;
     writing-mode: vertical-rl; height: calc(var(--chars) * 1em); width: calc(var(--lines) * 1.75em); box-sizing: content-box; }
   .horizontal .sheet { writing-mode: horizontal-tb; width: calc(var(--chars) * 1em); height: calc(var(--lines) * 1.75em); }
@@ -205,6 +203,8 @@ function shell(webview: vscode.Webview): string {
     doc.style.setProperty("--lines", m.lines || 30);
     doc.innerHTML = m.body;
     if (sameMode) { scroll.scrollLeft = keepLeft; scroll.scrollTop = keepTop; }
+    // 縦書きでページが横に収まらないときは、行の始まる右端から見せる
+    else if (m.vertical !== false) scroll.scrollLeft = scroll.scrollWidth;
     if (lastLine >= 0) reveal(lastLine, false);
   }
 
@@ -216,7 +216,7 @@ function shell(webview: vscode.Webview): string {
     if (!el) return;
     const r = el.getBoundingClientRect(), v = scroll.getBoundingClientRect();
     const visible = r.right > v.left && r.left < v.right && r.bottom > v.top && r.top < v.bottom;
-    if (!visible) el.scrollIntoView({ block: "nearest", inline: "center" });
+    if (!visible) el.scrollIntoView({ block: "center", inline: "nearest" });
     if (flash) { el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 600); }
   }
 

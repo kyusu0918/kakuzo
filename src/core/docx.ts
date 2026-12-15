@@ -1,4 +1,4 @@
-// プリセット書式での Word（.docx）生成（仕様書 11章）。vscode に依存しない
+// プリセット書式での Word ファイル .docx の生成。仕様書 11章。vscode に依存しない
 // OOXML を直接組み立てて zip にする（docGrid・textDirection・ruby を確実に制御するため）
 
 import JSZip from "jszip";
@@ -50,14 +50,27 @@ export function computeLayout(preset: Preset): Layout {
   const lineLengthPt = vertical ? areaHeightPt : areaWidthPt;
   const lineSpanPt = vertical ? areaWidthPt : areaHeightPt;
 
-  const charPitch = lineLengthPt / preset.chars;
-  const linePitch = lineSpanPt / preset.lines;
+  // 字送り・行送りは twip（1/20pt）の整数に切り捨てる。
+  // 割り切れない値のまま、または切り上げて渡すと、Word が「1行に入る文字数」を1つ少なく数えてしまう
+  // （例：40字で 11.34pt → 字送りがわずかに大きくなり、1行39字になる）
+  const charPitch = Math.floor((lineLengthPt * 20) / preset.chars) / 20;
+  const linePitch = Math.floor((lineSpanPt * 20) / preset.lines) / 20;
 
   let fontPt = Math.floor(charPitch * 0.95 * 2) / 2;
   if (fontPt > linePitch * 0.9) {
     fontPt = Math.floor(linePitch * 0.9 * 2) / 2;
   }
   return { vertical, pageWidth, pageHeight, margin, fontPt, charPitch, linePitch };
+}
+
+/**
+ * 1行に入る全角の幅。Word が字送りを twip の整数に丸めて並べるのに合わせる（書式での折り返しに使う）
+ */
+export function presetCapacity(preset: Preset): number {
+  const l = computeLayout(preset);
+  const lineLengthTw = (l.vertical ? l.pageHeight : l.pageWidth) - l.margin * 2;
+  const pitchTw = l.fontPt * 20 + (Math.floor((l.charPitch - l.fontPt) * 4096) * 20) / 4096;
+  return lineLengthTw / Math.round(pitchTw);
 }
 
 function esc(s: string): string {
@@ -100,7 +113,8 @@ function documentXml(lines: string[], layout: Layout, align: RubyAlign): string 
   const orient = layout.vertical ? ` w:orient="landscape"` : "";
   const textDirection = layout.vertical ? `<w:textDirection w:val="tbRl"/>` : "";
   const linePitch = Math.round(layout.linePitch * 20);
-  const charSpace = Math.round((layout.charPitch - layout.fontPt) * 4096);
+  // charSpace は「字送り − 文字サイズ」を 1/4096pt で表したもの。切り捨てて、字送りが計算より大きくならないようにする
+  const charSpace = Math.floor((layout.charPitch - layout.fontPt) * 4096);
   const m = layout.margin;
   const sectPr =
     `<w:sectPr>` +

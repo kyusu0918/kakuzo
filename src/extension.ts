@@ -7,8 +7,10 @@ import { initLog } from "./log";
 import { PanelProvider } from "./panel";
 import { FormatLibrary } from "./formats";
 import { Preview } from "./preview";
+import { SceneOutline } from "./sceneOutline";
 import { Selection } from "./selection";
 import { StatusView } from "./statusBar";
+import { StyleChecker } from "./styleCheck";
 import { isTargetDocument, isTargetUri } from "./target";
 import { Tracker } from "./tracker";
 
@@ -21,7 +23,14 @@ export function activate(context: vscode.ExtensionContext): void {
   const decorator = new Decorator();
   const preview = new Preview(selection);
   const panel = new PanelProvider(tracker, selection, preview);
-  context.subscriptions.push(tracker, status, decorator, formats, selection, preview, panel);
+  const checker = new StyleChecker();
+  context.subscriptions.push(tracker, status, decorator, formats, selection, preview, panel, checker);
+  context.subscriptions.push(
+    vscode.languages.registerCodeActionsProvider({ scheme: "file", language: "plaintext" }, checker, {
+      providedCodeActionKinds: StyleChecker.kinds,
+    }),
+    vscode.languages.registerDocumentSymbolProvider(SceneOutline.selector, new SceneOutline(), { label: "シーン" })
+  );
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(PanelProvider.viewId, panel));
 
   const refresh = () => {
@@ -59,11 +68,18 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!isTargetDocument(e.document)) return;
       debounceDocument(e.document);
       decorator.schedule(e.document);
+      checker.schedule(e.document);
       preview.changed(e.document);
     }),
-    vscode.workspace.onDidOpenTextDocument((doc) => void tracker.updateDocument(doc)),
+    vscode.workspace.onDidOpenTextDocument((doc) => {
+      void tracker.updateDocument(doc);
+      checker.check(doc);
+    }),
     // 保存せずに閉じた場合はディスク上の内容に戻す
-    vscode.workspace.onDidCloseTextDocument((doc) => void tracker.updateFromDisk(doc.uri)),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      void tracker.updateFromDisk(doc.uri);
+      checker.forget(doc);
+    }),
     vscode.window.onDidChangeActiveTextEditor((editor) => {
       status.update();
       panel.followEditor(editor);
@@ -75,8 +91,10 @@ export function activate(context: vscode.ExtensionContext): void {
       if (e.affectsConfiguration("kakuzo.targetFolders") || e.affectsConfiguration("kakuzo.dayBoundary")) {
         void tracker.checkDay().then(() => tracker.scanAll());
         decorator.updateAll();
+        checker.checkAll();
         panel.followEditor(vscode.window.activeTextEditor);
       }
+      if (e.affectsConfiguration("kakuzo.check")) checker.checkAll();
       if (e.affectsConfiguration("kakuzo.color")) {
         decorator.rebuild();
       } else if (
@@ -148,6 +166,14 @@ export function activate(context: vscode.ExtensionContext): void {
   void tracker.scanAll();
   void formats.reload();
   decorator.updateAll();
+  checker.checkAll();
+
+  // 締切の時刻を過ぎたり日付が変わったりしたら、締切までの表示を更新する
+  const clock = setInterval(() => {
+    status.update();
+    panel.refresh();
+  }, 60 * 1000);
+  context.subscriptions.push({ dispose: () => clearInterval(clock) });
 }
 
 export function deactivate(): void {}

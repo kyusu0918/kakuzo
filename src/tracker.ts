@@ -135,6 +135,12 @@ export class Tracker implements vscode.Disposable {
     return cur ? this.book.diff(uri.fsPath, cur) : undefined;
   }
 
+  /** 1ファイルの今日の、書式（1行の文字数）での行数の増減 */
+  formatDiff(uri: vscode.Uri, charsPerLine: number): number | undefined {
+    const cur = this.metrics.get(uri.fsPath);
+    return cur ? this.book.formatDiff(uri.fsPath, cur, charsPerLine) : undefined;
+  }
+
   /** 対象ファイル全体の今日の増減 */
   total(): Snapshot {
     return this.book.total(this.metrics);

@@ -23,7 +23,7 @@ export function splitLines(text: string): string[] {
   return lines;
 }
 
-/** 行に分ける。ファイル最後の改行のあとの空の1行だけを落とし、末尾の空行は残す（novel-writer と同じ数え方） */
+/** 行に分ける。ファイル最後の改行のあとの空の1行だけを落とし、末尾の空行は残す */
 export function splitLinesKeepTrailing(text: string): string[] {
   const lines = text
     .replace(/^\uFEFF/, "")

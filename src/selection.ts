@@ -1,6 +1,7 @@
 // パネルで選んでいる書式（仕様書 10.5・12章・14章）
 import * as vscode from "vscode";
-import type { Preset } from "./core/docx";
+import { presetCapacity, type Preset } from "./core/docx";
+import type { LayoutRules } from "./core/linebreak";
 import type { RuleSet } from "./core/rules";
 import { defaultPresetName, presets, rulesByName } from "./config";
 import { FormatEntry, FormatLibrary } from "./formats";
@@ -18,18 +19,28 @@ export interface Grid {
   chars: number;
   lines: number;
   vertical: boolean;
+  /** 1行に入る全角の幅（字送りの端数を含む） */
+  capacity: number;
+  /** 折り返しの決まり。プリセットは Word の既定、応募用フォーマットはそのファイルの設定 */
+  rules?: LayoutRules;
 }
 
 export function gridOf(o: Output): Grid | undefined {
-  if (o.kind === "preset") return { chars: o.preset.chars, lines: o.preset.lines, vertical: o.preset.vertical !== false };
+  if (o.kind === "preset")
+    return {
+      chars: o.preset.chars,
+      lines: o.preset.lines,
+      vertical: o.preset.vertical !== false,
+      capacity: presetCapacity(o.preset),
+    };
   const i = o.format.info;
-  return i ? { chars: i.chars, lines: i.lines, vertical: i.vertical } : undefined;
+  return i ? { chars: i.chars, lines: i.lines, vertical: i.vertical, capacity: i.capacity, rules: i.rules } : undefined;
 }
 
 /** 書式の名前に付いている応募規定 */
 function rulesFor(name: string): RuleSet {
   const r = rulesByName()[name] ?? {};
-  return { minPages: r.minPages, maxPages: r.maxPages, minChars: r.minChars, maxChars: r.maxChars };
+  return { minPages: r.minPages, maxPages: r.maxPages, minChars: r.minChars, maxChars: r.maxChars, deadline: r.deadline };
 }
 
 export class Selection {

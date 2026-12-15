@@ -3,8 +3,22 @@
 // 操作の決まり：ボタン＝その場で何かが起きる操作、「…」付きのリンク＝設定画面や入力欄を開くだけ
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { estimate, formatGenko, formatNumber, formatSignedGenko, formatSignedNumber } from "./core/count";
-import { hasRules, judgeChars, judgePages, rangeText, RuleSet } from "./core/rules";
+import {
+  estimate,
+  formatGenko,
+  formatNumber,
+  formatPages,
+  genkoOf,
+  sheetNumber,
+  formatSignedGenko,
+  formatSignedNumber,
+  formatSignedPages,
+  GENKO_CHARS,
+  GENKO_LINES,
+  measure,
+} from "./core/count";
+import { deadlineInfo, hasRules, judgeChars, judgePageRule, rangeText, RuleSet } from "./core/rules";
+import { STYLE_RULES, type StyleRule } from "./core/style";
 import {
   color,
   dayBoundary,
@@ -21,6 +35,8 @@ import {
   setRules,
   showDialogueColor,
   showFullWidthSpace,
+  enabledStyleRules,
+  genkoKinsoku,
   updateSetting,
 } from "./config";
 import type { Preset } from "./core/docx";
@@ -33,7 +49,7 @@ import { Tracker } from "./tracker";
 
 type Msg =
   | { type: "ready" }
-  | { type: "toggle"; key: "showDialogueColor" | "showFullWidthSpace"; value: boolean }
+  | { type: "toggle"; key: "showDialogueColor" | "showFullWidthSpace" | "genkoKinsoku"; value: boolean }
   | { type: "reset" }
   | { type: "select"; kind: "preset" | "format"; name: string }
   | { type: "rules"; rules: RuleSet }
@@ -49,6 +65,7 @@ type Msg =
   | { type: "setRubyAlign"; value: string }
   | { type: "setOverwrite"; value: string }
   | { type: "setPreviewFont"; value: string }
+  | { type: "setCheck"; key: StyleRule; value: boolean }
   | { type: "openPreview" }
   | { type: "convert" }
   ;
@@ -159,6 +176,9 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
         await updateSetting("preview.font", v === "" || /[,"']/.test(v) ? v : `"${v}", serif`);
         break;
       }
+      case "setCheck":
+        if (STYLE_RULES.some((r) => r.id === m.key)) await updateSetting(`check.${m.key}`, m.value);
+        break;
       case "openPreview":
         this.preview.open(this.target);
         break;
@@ -175,7 +195,7 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
     this.refresh(0);
   }
 
-  /** プリセットを保存する（追加・変更）。名前を変えたら、応募規定と選択も引き継ぐ */
+  /** プリセットを追加・変更して保存する。名前を変えたら、応募規定と選択も引き継ぐ */
   private async savePreset(original: string | undefined, p: Preset): Promise<void> {
     const name = (p.name ?? "").trim();
     const chars = Math.floor(Number(p.chars));
@@ -262,14 +282,24 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
   private state() {
     const doc = this.target && !this.target.isClosed ? this.target : undefined;
 
-    // 今日の進捗（開いている原稿だけ）
-    const diff = doc ? this.tracker.diff(doc.uri) : undefined;
-    const today = diff
-      ? { genko: formatSignedGenko(diff.genkoLines), chars: formatSignedNumber(diff.chars), minus: diff.chars < 0 }
-      : undefined;
-
     // 応募先・書式
     const out = this.selection.current();
+    const g = out ? gridOf(out) : undefined;
+    // 20字×20行の書式は原稿用紙換算と同じなので、頁数を別に出さない
+    const pageGrid = g && !(g.chars === GENKO_CHARS && g.lines === GENKO_LINES) ? g : undefined;
+
+    // 今日の進捗（開いている原稿だけ）
+    const diff = doc ? this.tracker.diff(doc.uri) : undefined;
+    const fd = doc && pageGrid ? this.tracker.formatDiff(doc.uri, pageGrid.chars) : undefined;
+    const today = diff
+      ? {
+          genko: formatSignedGenko(genkoOf(diff, genkoKinsoku())),
+          pages: pageGrid && fd !== undefined ? formatSignedPages(fd, pageGrid.lines) : "",
+          chars: formatSignedNumber(diff.chars),
+          minus: diff.chars < 0,
+        }
+      : undefined;
+
     let format: unknown = undefined;
     let word: unknown = undefined;
     if (out) {
@@ -277,11 +307,11 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       let est: unknown = undefined;
       let judged: unknown = undefined;
       if (doc && grid) {
-        const e = estimate(doc.getText(), grid.chars, grid.lines);
+        const e = estimate(doc.getText(), grid, grid.lines, genkoKinsoku());
         const font = out.kind === "preset" ? presetFontPt(out.preset) : { fontPt: out.format.info!.fontPt, small: false };
         est = {
-          pages: formatNumber(e.pages),
-          genko: formatGenko(e.genkoLines),
+          pages: `${formatPages(e.formatLines, grid.lines)}（${sheetNumber(e.formatLines, grid.lines)}頁目）`,
+          genko: `${formatGenko(e.genkoLines)}（${sheetNumber(e.genkoLines, GENKO_LINES)}枚目）`,
           chars: formatNumber(e.chars),
           charsWithSpaces: formatNumber(e.charsWithSpaces),
           fontPt: font.fontPt,
@@ -289,13 +319,8 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
         };
         const r = out.rules;
         const j: Record<string, unknown> = {};
-        if (r.minPages !== undefined || r.maxPages !== undefined) {
-          j.pages = {
-            value: formatGenko(e.genkoLines),
-            range: rangeText(r.minPages, r.maxPages, "枚"),
-            ...judgePages(e.genkoLines, r.minPages, r.maxPages),
-          };
-        }
+        const pr = judgePageRule({ genkoLines: e.genkoLines, formatLines: e.formatLines }, r, grid);
+        if (pr) j.pages = { value: pr.value, range: pr.range, label: pr.label, ...pr.res };
         if (r.minChars !== undefined || r.maxChars !== undefined) {
           j.chars = {
             value: `${formatNumber(e.chars)}字`,
@@ -314,7 +339,9 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       } else if (out.format.info) {
         const i = out.format.info;
         size = `応募用フォーマット・推定 ${i.chars}字×${i.lines}行・${i.vertical ? "縦書き" : "横書き"}`;
-        if (i.placeholder === "end") warning = "本文の目印が見つからないため、文書の末尾に追加します";
+        const notes: string[] = [];
+        if (i.placeholder === "end") notes.push("本文の目印が見つからないため、文書の末尾に追加します");
+        warning = notes.join("\n");
       } else {
         size = "応募用フォーマット";
         warning = out.format.error ? `読み取れません（${out.format.error}）` : "読み取り中…";
@@ -330,6 +357,9 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
         warning,
         rules: out.rules,
         hasRules: hasRules(out.rules),
+        deadline: deadlineInfo(out.rules.deadline),
+        // 規定の枚数を「この書式の頁数」で入れられるか（20字×20行の書式では選ばせない）
+        gridName: pageGrid ? `${pageGrid.chars}字×${pageGrid.lines}行` : "",
         judged,
         estimate: est,
         folder: formatFolder() ? (formats.length > 0 ? `${formats.length}件` : "見つかりません") : "未設定",
@@ -370,6 +400,7 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       settings: {
         dialogue: showDialogueColor(),
         space: showFullWidthSpace(),
+        genkoKinsoku: genkoKinsoku(),
         colors: {
           kagikakko: color("kagikakko") ?? "",
           nijuKagikakko: color("nijuKagikakko") ?? "",
@@ -389,6 +420,10 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
         rubyAlign: rubyAlign(),
         overwrite: overwriteSetting(),
         previewFont: previewFontRaw(),
+        checks: (() => {
+          const on = enabledStyleRules();
+          return STYLE_RULES.map((r) => ({ id: r.id, label: r.label, on: on.has(r.id) }));
+        })(),
       },
     };
   }
@@ -411,6 +446,8 @@ function clean(r: RuleSet): RuleSet {
   if (v(r.maxPages) !== undefined) out.maxPages = v(r.maxPages);
   if (v(r.minChars) !== undefined) out.minChars = v(r.minChars);
   if (v(r.maxChars) !== undefined) out.maxChars = v(r.maxChars);
+  if ((out.minPages !== undefined || out.maxPages !== undefined) && r.pageUnit === "format") out.pageUnit = "format";
+  if (typeof r.deadline === "string" && deadlineInfo(r.deadline)) out.deadline = r.deadline;
   return out;
 }
 
@@ -497,7 +534,7 @@ function html(webview: vscode.Webview): string {
     <div class="row"><select id="format"></select></div>
     <div class="note" id="size"></div>
     <div class="note" id="description"></div>
-    <div class="note warn hidden" id="warning"></div>
+    <div class="note warn hidden" id="warning" style="white-space: pre-line"></div>
     <div class="note hidden" id="folderHint"><span id="folderHintText"></span> <a class="open" id="folderHintLink">フォルダを選ぶ…</a></div>
 
     <div class="sub">応募規定</div>
@@ -505,11 +542,18 @@ function html(webview: vscode.Webview): string {
     <div class="rule" id="rulePages"></div>
     <div class="rule" id="ruleChars"></div>
     <div class="note hidden" id="rulesNote">※ 数え方は賞によって異なるため目安です</div>
+    <div class="rule" id="ruleDeadline"></div>
     <a class="open" id="editRules">規定を編集…</a>
     <div class="edit hidden" id="ruleEditor">
-      <div class="row"><span class="k">枚数</span><input type="number" id="minPages" min="0" placeholder="下限"> 〜 <input type="number" id="maxPages" min="0" placeholder="上限"> 枚</div>
+      <div class="row"><span class="k" id="pageRowLabel">枚数</span><input type="number" id="minPages" min="0" placeholder="下限"> 〜 <input type="number" id="maxPages" min="0" placeholder="上限"> <span id="pageUnitLabel">枚</span></div>
+      <div class="row" id="pageUnitRow" style="margin-left:3.5em">
+        <label><input type="radio" name="pageUnit" value="genko" id="unitGenko"> 400字詰換算の枚数</label>
+        <label><input type="radio" name="pageUnit" value="format" id="unitFormat"> <span id="unitFormatLabel">この書式の頁数</span></label>
+      </div>
       <div class="row"><span class="k">文字数</span><input type="number" id="minChars" min="0" placeholder="下限"> 〜 <input type="number" id="maxChars" min="0" placeholder="上限"> 字</div>
-      <div class="note">枚数は400字詰換算（空行込み）、文字数はスペースを含めない数で比べます。空欄は「なし」です</div>
+      <div class="row"><span class="k">締切</span><input type="date" id="deadline"><input type="time" id="deadlineTime"></div>
+      <div class="note" style="margin-left:3.5em">時刻は省略できます（その日いっぱいが締切になります）</div>
+      <div class="note">枚数は空行込み、文字数はスペースを含めない数で比べます。空欄は「なし」です</div>
       <div class="row"><button class="small" id="saveRules">保存</button><button class="small secondary" id="cancelRules">やめる</button></div>
     </div>
 
@@ -552,6 +596,14 @@ function html(webview: vscode.Webview): string {
     <div class="note">プレビューのフォント</div>
     <div class="row"><select id="previewFontSel" class="fontsel"></select></div>
     <div class="row hidden" id="previewFontOtherRow"><input type="text" id="previewFontOther" placeholder="フォント名を入力"></div>
+
+    <div class="sub">数え方</div>
+    <div class="row"><label><input type="checkbox" id="genkoKinsoku"> 400字詰換算でも禁則処理をする</label></div>
+    <div class="note">オンにすると、行頭の句読点を前の行にぶら下げるなど、原稿用紙の書き方に近い数え方になります。オフのときは禁則処理をせず、20字ごとに機械的に折り返して数えます。選んでいる書式での頁数は、Word と同じく常に禁則処理をして数えます</div>
+
+    <div class="sub">原稿作法チェック</div>
+    <div id="checkList"></div>
+    <div class="note">引っかかった箇所に波線を引き、「問題」パネルにも出します。直し方が決まっているものは、電球（Ctrl+.）から直せます</div>
 
     <div class="sub">プリセット</div>
     <div id="presetList"></div>
@@ -605,6 +657,7 @@ function html(webview: vscode.Webview): string {
 
   $("dialogue").addEventListener("change", (e) => send({ type: "toggle", key: "showDialogueColor", value: e.target.checked }));
   $("space").addEventListener("change", (e) => send({ type: "toggle", key: "showFullWidthSpace", value: e.target.checked }));
+  $("genkoKinsoku").addEventListener("change", (e) => send({ type: "toggle", key: "genkoKinsoku", value: e.target.checked }));
   $("reset").addEventListener("click", () => send({ type: "reset" }));
   $("format").addEventListener("change", (e) => {
     const v = e.target.value, i = v.indexOf(":");
@@ -618,14 +671,34 @@ function html(webview: vscode.Webview): string {
   $("editRules").addEventListener("click", () => {
     const r = (current && current.format && current.format.rules) || {};
     for (const k of ruleKeys) $(k).value = r[k] === undefined ? "" : r[k];
+    const dl = (r.deadline || "").split("T");
+    $("deadline").value = dl[0] || "";
+    $("deadlineTime").value = dl[1] || "";
+    // 頁数で入れられるのは、20字×20行以外の書式のとき。既定は400字詰換算の枚数
+    const gridName = current.format.gridName;
+    $("pageUnitRow").classList.toggle("hidden", !gridName);
+    $("unitFormatLabel").textContent = "この書式（" + gridName + "）の頁数";
+    const unit = gridName && r.pageUnit === "format" ? "format" : "genko";
+    $("unitFormat").checked = unit === "format";
+    $("unitGenko").checked = unit !== "format";
+    syncUnitLabel();
     $("ruleEditor").classList.remove("hidden");
     $("editRules").classList.add("hidden");
     $("minPages").focus();
   });
   $("cancelRules").addEventListener("click", closeEditor);
+  function syncUnitLabel() {
+    const pages = $("unitFormat").checked && current.format.gridName;
+    $("pageUnitLabel").textContent = pages ? "頁" : "枚";
+    $("pageRowLabel").textContent = pages ? "頁数" : "枚数";
+  }
+  $("unitFormat").addEventListener("change", syncUnitLabel);
+  $("unitGenko").addEventListener("change", syncUnitLabel);
   $("saveRules").addEventListener("click", () => {
     const rules = {};
     for (const k of ruleKeys) { const v = $(k).value.trim(); if (v !== "") rules[k] = Number(v); }
+    if ($("deadline").value) rules.deadline = $("deadline").value + ($("deadlineTime").value ? "T" + $("deadlineTime").value : "");
+    if ($("unitFormat").checked && current.format.gridName) rules.pageUnit = "format";
     closeEditor();
     send({ type: "rules", rules });
   });
@@ -664,6 +737,10 @@ function html(webview: vscode.Webview): string {
     div.querySelector("input").focus();
   });
 
+  $("checkList").addEventListener("change", (e) => {
+    const el = e.target.closest("input[data-check]");
+    if (el) send({ type: "setCheck", key: el.dataset.check, value: el.checked });
+  });
   $("boundary").addEventListener("change", (e) => e.target.value && send({ type: "setDayBoundary", value: e.target.value }));
   $("rubyAlign").addEventListener("change", (e) => send({ type: "setRubyAlign", value: e.target.value }));
   $("overwrite").addEventListener("change", (e) => send({ type: "setOverwrite", value: e.target.value }));
@@ -754,7 +831,7 @@ function html(webview: vscode.Webview): string {
     // 今日の進捗
     $("secToday").classList.toggle("disabled", !s.target);
     const today = $("today");
-    if (s.today) { today.textContent = "今日 " + s.today.genko + "（" + s.today.chars + "字）"; today.classList.toggle("minus", s.today.minus); }
+    if (s.today) { today.textContent = "今日 " + s.today.genko + (s.today.pages ? "｜" + s.today.pages : "") + "（" + s.today.chars + "字）"; today.classList.toggle("minus", s.today.minus); }
     else { today.textContent = "—"; today.classList.remove("minus"); }
 
     // 応募先・書式
@@ -777,17 +854,22 @@ function html(webview: vscode.Webview): string {
       const j = f.judged;
       $("noRules").classList.toggle("hidden", f.hasRules);
       $("rulesNote").classList.toggle("hidden", !j);
-      $("rulePages").innerHTML = j && j.pages ? ruleHtml(j.pages, "枚数") : "";
+      $("rulePages").innerHTML = j && j.pages ? ruleHtml(j.pages, j.pages.label) : "";
       $("ruleChars").innerHTML = j && j.chars
         ? ruleHtml(j.chars, "文字数",
             '<div class="note">スペースを含める：' + esc(j.chars.withSpaces) + '（Wordの画面左下に出る数）</div>' +
             (j.chars.withSpacesWarning ? '<div class="msg">' + esc(j.chars.withSpacesWarning) + '</div>' : ''))
         : "";
-      if (f.hasRules && !j) $("rulePages").innerHTML = '<div class="note">原稿を開くと判定します</div>';
+      const hasCount = ruleKeys.some((k) => f.rules[k] !== undefined);
+      if (hasCount && !j) $("rulePages").innerHTML = '<div class="note">原稿を開くと判定します</div>';
+      const d = f.deadline;
+      $("ruleDeadline").innerHTML = d
+        ? '<div class="' + (d.status === "ok" ? "ok" : d.status) + '"><div>締切　' + esc(d.dateText) + '</div><div class="msg">' + esc(d.message) + '</div></div>'
+        : "";
 
       const e = f.estimate;
       $("estBody").innerHTML = e
-        ? '<div>約 ' + esc(e.pages) + ' ページ・400字詰換算 ' + esc(e.genko) + '</div>' +
+        ? '<div>この書式で ' + esc(e.pages) + '・400字詰換算 ' + esc(e.genko) + '</div>' +
           '<div>本文 ' + esc(e.chars) + '字（スペースを含めると ' + esc(e.charsWithSpaces) + '字）</div>' +
           '<div>文字の大きさ 約' + esc(e.fontPt) + 'pt' + (e.small ? '（かなり小さくなります）' : '') + '</div>'
         : "原稿を開くと表示します";
@@ -802,8 +884,11 @@ function html(webview: vscode.Webview): string {
     const st = s.settings;
     $("dialogue").checked = st.dialogue;
     $("space").checked = st.space;
+    $("genkoKinsoku").checked = st.genkoKinsoku;
     $("dialogueColors").classList.toggle("muted", !st.dialogue);
     $("spaceColors").classList.toggle("muted", !st.space);
+    $("checkList").innerHTML = st.checks.map((c) =>
+      '<div class="row"><label><input type="checkbox" data-check="' + esc(c.id) + '"' + (c.on ? " checked" : "") + '> ' + esc(c.label) + '</label></div>').join("");
     document.querySelectorAll("input[data-color]").forEach((el) => {
       const k = el.dataset.color, custom = st.colors[k];
       const fallback = isDark() ? st.swatch[k].dark : st.swatch[k].light;

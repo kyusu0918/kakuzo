@@ -1,7 +1,8 @@
-// 応募用フォーマット（各賞が配布するWordファイル）の読み取りと流し込み（仕様書 12章）。vscode に依存しない
+// 各賞が配布するWordファイルである応募用フォーマットの、読み取りと流し込み。仕様書 12章。vscode に依存しない
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import JSZip from "jszip";
 import type { RubyAlign } from "./docx";
+import { STANDARD_NO_END, STANDARD_NO_START, WORD_DEFAULT, type LayoutRules } from "./linebreak";
 import { parseRuby } from "./text";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -54,7 +55,7 @@ function bodyParagraphs(doc: Document): El[] {
 
 export type PlaceholderKind = "marker" | "guide" | "end";
 
-/** 本文を入れる段落を探す（12.3）。見つからなければ undefined（末尾に追加する） */
+/** 本文を入れる段落を探す。仕様書 12.3。見つからなければ undefined を返し、末尾に追加する */
 export function findPlaceholder(paragraphs: El[]): { index: number; kind: PlaceholderKind } | undefined {
   const texts = paragraphs.map((p) => paragraphText(p).trim());
   const marker = texts.findIndex((t) => t === "{{本文}}");
@@ -69,6 +70,12 @@ export function findPlaceholder(paragraphs: El[]): { index: number; kind: Placeh
 export interface FormatGrid {
   /** 1行の文字数 */
   chars: number;
+  /** 1行に入る全角の幅（字送りの端数を含む） */
+  capacity: number;
+  /** 文字数も指定するグリッドか */
+  charGrid?: boolean;
+  /** 字送りのうち文字の大きさを超える分の割合 */
+  gridExtra?: number;
   /** 1ページの行数 */
   lines: number;
   vertical: boolean;
@@ -79,6 +86,8 @@ export interface FormatGrid {
 export interface FormatInfo extends FormatGrid {
   /** 本文を入れる目印が見つかったか */
   placeholder: PlaceholderKind;
+  /** 本文の折り返しの決まり（ぶら下げ・句読点を詰めるか・禁則文字） */
+  rules: LayoutRules;
 }
 
 /** 段落が属するセクションの sectPr（その段落以降で最初に出てくる sectPr） */
@@ -92,7 +101,7 @@ function sectionOf(paragraphs: El[], index: number, doc: Document): El | undefin
   return body && child(body, "sectPr");
 }
 
-/** 標準スタイルの文字サイズ（pt）。標準スタイル → 既定の書式 → 10pt の順に探す */
+/** 標準スタイルの文字サイズを pt で返す。標準スタイル → 既定の書式 → 10pt の順に探す */
 function defaultFontPt(styles: Document | undefined): number {
   if (!styles) return 10.5;
   for (const s of descendants(styles, "style")) {
@@ -125,18 +134,63 @@ export function gridFromSection(sectPr: El, fontPt: number): FormatGrid {
   const type = attr(grid, "type");
   const linePitch = num(grid, "linePitch") ?? Math.round(fontPt * 20 * 1.75);
   const charSpace = num(grid, "charSpace") ?? 0;
-  // 文字送り（twip）。文字数も指定するグリッドなら、文字サイズに charSpace を足した値
+  // 文字送りを twip で求める。文字数も指定するグリッドなら、文字サイズに charSpace を足した値
   const charPitch =
     type === "linesAndChars" || type === "snapToChars" ? fontPt * 20 + (charSpace / 4096) * 20 : fontPt * 20;
 
   const along = vertical ? height - top - bottom : width - left - right; // 1行の長さ
   const across = vertical ? width - left - right : height - top - bottom; // 行を並べる幅
   const eps = 1e-6;
-  return {
-    chars: Math.max(1, Math.floor(along / charPitch + eps)),
+  const chars = Math.max(1, Math.floor(along / charPitch + eps));
+  const result: FormatGrid = {
+    chars,
+    capacity: along / charPitch,
+    charGrid: type === "linesAndChars" || type === "snapToChars",
+    gridExtra: Math.max(0, 1 - (fontPt * 20) / charPitch),
     lines: Math.max(1, Math.floor(across / linePitch + eps)),
     vertical,
     fontPt,
+  };
+  return result;
+}
+
+/** 真偽の設定（<w:overflowPunct/> は true、w:val="0" や "false" は false） */
+function onOff(el: El | undefined): boolean | undefined {
+  if (!el) return undefined;
+  const v = attr(el, "val");
+  return !(v === "0" || v === "false" || v === "off");
+}
+
+/** 段落のスタイル（なければ既定の段落スタイル） */
+function paragraphStyle(styles: Document | undefined, p: El | undefined): El | undefined {
+  if (!styles) return undefined;
+  const pPr = p && child(p, "pPr");
+  const id = attr(pPr && child(pPr, "pStyle"), "val");
+  const all = descendants(styles, "style").filter((s) => attr(s, "type") === "paragraph");
+  return (id && all.find((s) => attr(s, "styleId") === id)) || all.find((s) => attr(s, "default") === "1");
+}
+
+/**
+ * 本文の折り返しの決まりをフォーマットから読む。
+ * ぶら下げは本文を入れる段落 → その段落のスタイル → Word の既定（オン）の順に見る。
+ * 句読点を詰めるか・独自の禁則文字は、文書の設定（settings.xml）から読む
+ */
+export function layoutRules(settings: Document | undefined, styles: Document | undefined, p: El | undefined): LayoutRules {
+  const pPr = p && child(p, "pPr");
+  const ps = paragraphStyle(styles, p);
+  const stylePPr = ps && child(ps, "pPr");
+  const hang = onOff(pPr && child(pPr, "overflowPunct")) ?? onOff(stylePPr && child(stylePPr, "overflowPunct")) ?? WORD_DEFAULT.hang;
+  const root = settings?.documentElement as El | undefined;
+  const csc = attr(root && child(root, "characterSpacingControl"), "val");
+  const custom = (local: string) => {
+    const el = root ? children(root, local).find((e) => (attr(e, "lang") ?? "ja-JP") === "ja-JP") : undefined;
+    return attr(el, "val");
+  };
+  return {
+    hang,
+    compressPunct: csc === "compressPunctuation" || csc === "compressPunctuationAndJapaneseKana",
+    noStart: custom("noLineBreaksBefore") ?? STANDARD_NO_START,
+    noEnd: custom("noLineBreaksAfter") ?? STANDARD_NO_END,
   };
 }
 
@@ -157,8 +211,15 @@ export async function analyzeFormat(data: Uint8Array): Promise<FormatInfo> {
   const found = findPlaceholder(paragraphs);
   const sect = sectionOf(paragraphs, found ? found.index : paragraphs.length, doc);
   const fontPt = defaultFontPt(styles);
-  const grid = sect ? gridFromSection(sect, fontPt) : { chars: 40, lines: 30, vertical: true, fontPt };
-  return { ...grid, placeholder: found ? found.kind : "end" };
+  const grid = sect ? gridFromSection(sect, fontPt) : { chars: 40, capacity: 40, lines: 30, vertical: true, fontPt };
+  const settingsXml = await zip.file("word/settings.xml")?.async("string");
+  const settings = settingsXml ? parser().parseFromString(settingsXml, "text/xml") : undefined;
+  const target = found ? paragraphs[found.index] : paragraphs[paragraphs.length - 1];
+  return {
+    ...grid,
+    placeholder: found ? found.kind : "end",
+    rules: { ...layoutRules(settings, styles, target), charGrid: grid.charGrid ?? false, gridExtra: grid.gridExtra ?? 0 },
+  };
 }
 
 // ---------------------------------------------------------------- 流し込み（12.4・12.5）

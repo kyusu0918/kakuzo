@@ -1,3 +1,4 @@
+import { STYLE_RULES, type StyleRule } from "./core/style";
 import * as vscode from "vscode";
 import type { Preset, RubyAlign } from "./core/docx";
 
@@ -34,6 +35,11 @@ export function showDialogueColor(): boolean {
   return cfg().get<boolean>("showDialogueColor", true);
 }
 
+/** 400字詰換算にも禁則処理をするか。既定はしない */
+export function genkoKinsoku(): boolean {
+  return cfg().get<boolean>("genkoKinsoku", false);
+}
+
 export function showFullWidthSpace(): boolean {
   return cfg().get<boolean>("showFullWidthSpace", true);
 }
@@ -61,7 +67,7 @@ export function rubyAlign(): RubyAlign {
   return cfg().get<RubyAlign>("rubyAlign", "distributeSpace");
 }
 
-/** 応募用フォーマットを置くフォルダ（絶対パス、またはワークスペースからの相対パス）。未設定なら undefined */
+/** 応募用フォーマットを置くフォルダの、絶対パスまたはワークスペースからの相対パス。未設定なら undefined */
 export function formatFolder(): string | undefined {
   const v = cfg().get<string>("formatFolder", "").trim();
   return v === "" ? undefined : v;
@@ -72,6 +78,8 @@ export interface FormatRule {
   maxPages?: number;
   minChars?: number;
   maxChars?: number;
+  /** 締切日（YYYY-MM-DD） */
+  deadline?: string;
 }
 
 export function previewFont(): string {
@@ -100,7 +108,7 @@ export async function setDefaultPresetName(name: string): Promise<void> {
   await updateSetting("defaultPreset", name);
 }
 
-/** 応募規定の名前を付け替える（プリセットの名前を変えたとき）。newName が undefined なら消す */
+/** プリセットの名前を変えたときに、応募規定の名前を付け替える。newName が undefined なら消す */
 export async function renameRules(oldName: string, newName: string | undefined): Promise<void> {
   const all = { ...rulesByName() };
   if (!Object.prototype.hasOwnProperty.call(all, oldName)) return;
@@ -123,4 +131,10 @@ export function previewFontRaw(): string {
   const v = cfg().get<string>("preview.font", "").trim();
   const m = /^"([^"]+)",\s*serif$/.exec(v);
   return m ? m[1] : v;
+}
+
+/** 原稿作法チェックで使う項目（既定はすべてオン） */
+export function enabledStyleRules(): Set<StyleRule> {
+  const c = cfg();
+  return new Set(STYLE_RULES.map((r) => r.id).filter((id) => c.get<boolean>(`check.${id}`, true)));
 }
