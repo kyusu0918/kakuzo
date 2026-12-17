@@ -1,11 +1,12 @@
-// kakuzo（書くぞ）— 新人賞・公募のための原稿ツール
+// kakuzo（書く造）— 新人賞・公募のための原稿ツール
 import * as vscode from "vscode";
-import { showDialogueColor, showFullWidthSpace, updateSetting } from "./config";
+import { entries, showDialogueColor, showFullWidthSpace, updateSetting } from "./config";
+import { isWordFormat } from "./core/entries";
 import { convertWithPick, convertWithSelection } from "./convert";
 import { Decorator } from "./decorations";
 import { initLog } from "./log";
 import { PanelProvider } from "./panel";
-import { FormatLibrary } from "./formats";
+import { WordFormats } from "./formats";
 import { Preview, PREVIEW_VIEW_TYPE } from "./preview";
 import { SceneOutline } from "./sceneOutline";
 import { Selection } from "./selection";
@@ -17,14 +18,14 @@ import { Tracker } from "./tracker";
 export function activate(context: vscode.ExtensionContext): void {
   initLog(context);
   const tracker = new Tracker(context);
-  const formats = new FormatLibrary();
-  const selection = new Selection(context, formats);
+  const words = new WordFormats();
+  const selection = new Selection(context, words);
   const status = new StatusView(tracker, selection);
   const decorator = new Decorator();
   const preview = new Preview(selection);
   const panel = new PanelProvider(tracker, selection, preview);
   const checker = new StyleChecker();
-  context.subscriptions.push(tracker, status, decorator, formats, selection, preview, panel, checker);
+  context.subscriptions.push(tracker, status, decorator, words, selection, preview, panel, checker);
   // VS Code を開き直したとき、開いたままだったプレビューを作り直す
   context.subscriptions.push(
     vscode.window.registerWebviewPanelSerializer(PREVIEW_VIEW_TYPE, {
@@ -48,7 +49,7 @@ export function activate(context: vscode.ExtensionContext): void {
       panel.refresh(0);
       preview.refresh();
     }),
-    formats.onDidChange(() => {
+    words.onDidChange(() => {
       status.update();
       panel.refresh(0);
       preview.refresh();
@@ -112,7 +113,8 @@ export function activate(context: vscode.ExtensionContext): void {
       ) {
         decorator.updateAll();
       }
-      if (e.affectsConfiguration("kakuzo.formatFolder")) void formats.reload();
+      // 応募先が変わったら、使わなくなった Word ファイルの見張りをやめる
+      if (e.affectsConfiguration("kakuzo.entries")) words.sync(wordFiles());
       if (e.affectsConfiguration("kakuzo")) {
         refresh();
         preview.refresh();
@@ -139,8 +141,8 @@ export function activate(context: vscode.ExtensionContext): void {
       const doc = vscode.window.activeTextEditor?.document;
       preview.open(isTargetDocument(doc) ? doc : panelTarget());
     }),
-    // プリセットはパネルの「設定」の欄で編集する
-    vscode.commands.registerCommand("kakuzo.editPresets", () => vscode.commands.executeCommand("kakuzo.panel.focus")),
+    // 応募先はパネルの「応募先・書式」の欄で追加・編集する
+    vscode.commands.registerCommand("kakuzo.editEntries", () => vscode.commands.executeCommand("kakuzo.panel.focus")),
     vscode.commands.registerCommand("kakuzo.toggleDialogueColor", () =>
       updateSetting("showDialogueColor", !showDialogueColor())
     ),
@@ -169,6 +171,11 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
+  /** 応募先で使っている Word ファイルの一覧 */
+  function wordFiles(): string[] {
+    return entries().flatMap((e) => (isWordFormat(e.format) ? [e.format.wordFile] : []));
+  }
+
   // パネルを操作中（エディタにフォーカスがない）でも、直前の原稿をプレビューできるように
   function panelTarget(): vscode.TextDocument | undefined {
     return vscode.window.visibleTextEditors.map((e) => e.document).find((d) => isTargetDocument(d));
@@ -176,7 +183,6 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // 起動時に対象ファイルをすべて数え、表示を整える
   void tracker.scanAll();
-  void formats.reload();
   decorator.updateAll();
   checker.checkAll();
 

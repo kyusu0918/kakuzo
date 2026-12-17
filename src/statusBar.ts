@@ -128,7 +128,7 @@ export class StatusView implements vscode.Disposable {
             ? new vscode.ThemeColor("statusBarItem.warningBackground")
             : undefined;
       this.rules.tooltip = new vscode.MarkdownString(
-        `**応募規定（${base.kind === "preset" ? "プリセット" : "応募用フォーマット"}：${base.name}）**\n\n${summary.lines.map((l) => `- ${l}`).join("\n")}\n\n数え方は賞によって異なるため目安です。クリックでパネルを開きます`
+        `**応募規定（応募先：${base.name}）**\n\n${summary.lines.map((l) => `- ${l}`).join("\n")}\n\n数え方は賞によって異なるため目安です。クリックでパネルを開きます`
       );
       this.rules.show();
     } else {

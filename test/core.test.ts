@@ -1,3 +1,4 @@
+import { DEFAULT_ENTRY, isWordFormat, outputFileName, parseEntries, presetOf, validateEntry } from "../src/core/entries";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseRuby, splitLines, stripRuby, charLength } from "../src/core/text";
@@ -221,17 +222,17 @@ test("preview: 応募書式表示のページ分け", () => {
   assert.equal(pages[1].firstLine, 2);
 });
 
-test("format: 書式の推定（群像・すばる・文學界の値）", () => {
+test("format: 書式の推定（実在の3つの応募用 Word ファイルの値）", () => {
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const sect = (s: string) => new DOMParser().parseFromString(`<w:sectPr ${W}>${s}</w:sectPr>`, "text/xml").documentElement;
-  const gunzo = sect('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="1701" w:right="1985" w:bottom="1701" w:left="1701"/><w:textDirection w:val="tbRl"/><w:docGrid w:type="lines" w:linePitch="360"/>');
+  const fmtA = sect('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="1701" w:right="1985" w:bottom="1701" w:left="1701"/><w:textDirection w:val="tbRl"/><w:docGrid w:type="lines" w:linePitch="360"/>');
   const pick = (g: any) => ({ chars: g.chars, setChars: g.setChars, lines: g.lines, vertical: g.vertical, fontPt: g.fontPt });
-  assert.deepEqual(pick(gridFromSection(gunzo as any, 10.5)), { chars: 40, setChars: undefined, lines: 36, vertical: true, fontPt: 10.5 });
-  const subaru = sect('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="2608" w:right="1418" w:bottom="2608" w:left="1418"/><w:textDirection w:val="tbRl"/><w:docGrid w:type="linesAndChars" w:linePitch="349" w:charSpace="409"/>');
-  assert.deepEqual(pick(gridFromSection(subaru as any, 11)), { chars: 30, setChars: undefined, lines: 40, vertical: true, fontPt: 11 });
-  const bungakukai = sect('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="2041" w:right="1236" w:bottom="1236" w:left="1418"/><w:textDirection w:val="tbRl"/><w:docGrid w:type="linesAndChars" w:linePitch="472" w:charSpace="1172"/>');
-  // 文學界は字送り 215.72twip で、Word 2019 でも1行40字が入る（PDF で確かめた）
-  assert.deepEqual(pick(gridFromSection(bungakukai as any, 10.5)), { chars: 40, setChars: undefined, lines: 30, vertical: true, fontPt: 10.5 });
+  assert.deepEqual(pick(gridFromSection(fmtA as any, 10.5)), { chars: 40, setChars: undefined, lines: 36, vertical: true, fontPt: 10.5 });
+  const fmtB = sect('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="2608" w:right="1418" w:bottom="2608" w:left="1418"/><w:textDirection w:val="tbRl"/><w:docGrid w:type="linesAndChars" w:linePitch="349" w:charSpace="409"/>');
+  assert.deepEqual(pick(gridFromSection(fmtB as any, 11)), { chars: 30, setChars: undefined, lines: 40, vertical: true, fontPt: 11 });
+  const fmtC = sect('<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="2041" w:right="1236" w:bottom="1236" w:left="1418"/><w:textDirection w:val="tbRl"/><w:docGrid w:type="linesAndChars" w:linePitch="472" w:charSpace="1172"/>');
+  // 書式Cは字送り 215.72twip で、Word 2019 でも1行40字が入る（PDF で確かめた）
+  assert.deepEqual(pick(gridFromSection(fmtC as any, 10.5)), { chars: 40, setChars: undefined, lines: 30, vertical: true, fontPt: 10.5 });
 });
 
 test("format: 本文の目印", () => {
@@ -414,17 +415,17 @@ test("禁則処理：フォーマットの設定ごとの動き（Word 2019 の 
     const st = breakUnits(u, wrap);
     return st.map((from, k) => (st[k + 1] ?? u.length) - from);
   };
-  // 群像新人文学賞：行数だけのグリッド、句読点を詰める、ぶら下げあり
-  const gunzo = {
+  // 書式A：行数だけのグリッド、句読点を詰める、ぶら下げあり
+  const fmtA = {
     chars: 40,
     capacity: 8504 / 210,
     rules: { hang: true, compressPunct: true, charGrid: false, gridExtra: 0, noStart: STANDARD_NO_START, noEnd: STANDARD_NO_END },
   };
-  assert.deepEqual(lens(F(40) + "」", gunzo), [41]);
-  assert.deepEqual(lens(P("あ、", 46), gunzo), [42, 4]); // 、を詰めて42字。ぶら下げはしない
-  assert.deepEqual(lens(F(39) + "……" + F(3), gunzo), [40, 4]); // ……は分かれる
-  // すばる文学賞：文字数も指定するグリッド、句読点を詰める、ぶら下げなし、独自の禁則文字
-  const subaru = {
+  assert.deepEqual(lens(F(40) + "」", fmtA), [41]);
+  assert.deepEqual(lens(P("あ、", 46), fmtA), [42, 4]); // 、を詰めて42字。ぶら下げはしない
+  assert.deepEqual(lens(F(39) + "……" + F(3), fmtA), [40, 4]); // ……は分かれる
+  // 書式B：文字数も指定するグリッド、句読点を詰める、ぶら下げなし、独自の禁則文字
+  const fmtB = {
     chars: 30,
     capacity: 6690 / 222,
     rules: {
@@ -436,10 +437,10 @@ test("禁則処理：フォーマットの設定ごとの動き（Word 2019 の 
       noEnd: "([{〈《「『【〔（［｛｢",
     },
   };
-  assert.deepEqual(lens(F(30) + "」", subaru), [29, 2]); // ぶら下げも押し込みもしない
-  assert.deepEqual(lens(F(30) + "、" + F(5), subaru), [29, 7]);
-  assert.deepEqual(lens(F(29) + "。」", subaru), [31]); // 行末の「。」」は詰めて入る
-  assert.deepEqual(lens(P("あ、", 36), subaru), [32, 4]);
+  assert.deepEqual(lens(F(30) + "」", fmtB), [29, 2]); // ぶら下げも押し込みもしない
+  assert.deepEqual(lens(F(30) + "、" + F(5), fmtB), [29, 7]);
+  assert.deepEqual(lens(F(29) + "。」", fmtB), [31]); // 行末の「。」」は詰めて入る
+  assert.deepEqual(lens(P("あ、", 36), fmtB), [32, 4]);
 });
 
 test("終わりの印の行は一字下げのチェックから外す", () => {
@@ -447,4 +448,54 @@ test("終わりの印の行は一字下げのチェックから外す", () => {
   for (const l of ["了解した。", "（了）と書いた", "完全", ""]) assert.ok(!isEndMarkLine(l), l);
   const issues = checkStyle("　本文。\n（了）\n<了>\n＜完＞", new Set(["indent"]) as any);
   assert.equal(issues.filter((i: any) => i.rule === "indent").length, 0);
+});
+
+test("応募先：設定の読み取り", () => {
+  // 1件もなければ「汎用」（40字×30行・縦書き）だけ
+  assert.deepEqual(parseEntries(undefined), [DEFAULT_ENTRY]);
+  assert.deepEqual(parseEntries([]), [DEFAULT_ENTRY]);
+  const list = parseEntries([
+    { name: " 〇〇賞 ", format: { chars: 39, lines: 16 }, rules: { minChars: 10000, maxChars: 30000, deadline: "2027-01-31", bad: 1 } },
+    { name: "応募先A", format: { wordFile: "C:\\応募\\応募先フォーマット.docx" }, rules: { maxPages: 250, pageUnit: "format" }, description: "説明" },
+    { name: "〇〇賞", format: { chars: 20, lines: 20 } }, // 名前が重なる2件目は捨てる
+    { name: "壊れた", format: { chars: 0, lines: 20 } }, // 字数が正しくない
+    { name: "", format: { chars: 20, lines: 20 } }, // 名前がない
+    { name: "規定が変", format: { chars: 20, lines: 20 }, rules: { minPages: -1, deadline: "1月31日", pageUnit: "format" } },
+  ]);
+  assert.deepEqual(
+    list.map((e) => e.name),
+    ["〇〇賞", "応募先A", "規定が変"]
+  );
+  assert.deepEqual(list[0].format, { chars: 39, lines: 16, vertical: true, font: "ＭＳ 明朝", marginMm: 25 });
+  assert.deepEqual(list[0].rules, { minChars: 10000, maxChars: 30000, deadline: "2027-01-31" });
+  assert.deepEqual(list[1].format, { wordFile: "C:\\応募\\応募先フォーマット.docx" });
+  assert.deepEqual(list[1].rules, { maxPages: 250, pageUnit: "format" });
+  assert.equal(list[1].description, "説明");
+  assert.equal(list[2].rules, undefined); // 正しい値が1つもなければ規定なし
+  assert.ok(isWordFormat(list[1].format) && !isWordFormat(list[0].format));
+});
+
+test("応募先：保存する前の確かめ", () => {
+  const others = parseEntries([{ name: "汎用", format: { chars: 40, lines: 30 } }, { name: "応募先A", format: { wordFile: "C:\\a.docx" } }]);
+  const grid = (chars: number, lines: number, marginMm = 25) => ({ name: "新しい賞", format: { chars, lines, marginMm } });
+  assert.equal(validateEntry(grid(40, 30), others), undefined);
+  assert.equal(validateEntry({ ...grid(40, 30), name: "　" }, others), "名前を入れてください。");
+  assert.equal(validateEntry({ ...grid(40, 30), name: "応募先A" }, others), "「応募先A」という応募先はもうあります。");
+  assert.equal(validateEntry({ ...grid(40, 30), name: "応募先A" }, others, "応募先A"), undefined); // 名前を変えずに編集
+  assert.equal(validateEntry(grid(0, 30), others), "字数と行数は1以上の整数で入れてください。");
+  assert.equal(validateEntry(grid(40, 30, 70), others), "余白は5〜60mmで入れてください。");
+  assert.equal(validateEntry({ name: "W", format: { wordFile: "" } }, others), "Word ファイルを選んでください。");
+  assert.equal(validateEntry({ name: "W", format: { wordFile: "C:\\a.doc" } }, others), "Word ファイルは .docx を選んでください。");
+  assert.equal(validateEntry({ ...grid(40, 30), rules: { minChars: 5, maxChars: 1 } }, others), "文字数の下限が上限より大きくなっています。");
+  assert.deepEqual(presetOf("新しい賞", { chars: 39, lines: 16 }), { name: "新しい賞", chars: 39, lines: 16, vertical: true, font: "ＭＳ 明朝", marginMm: 25, description: undefined });
+});
+
+test("Word 出力のファイル名：原稿のファイル名_応募先の名前", () => {
+  assert.equal(outputFileName("原稿", "汎用"), "原稿_汎用.docx");
+  assert.equal(outputFileName("原稿", "〇〇小説賞"), "原稿_〇〇小説賞.docx");
+  // Windows のファイル名に使えない文字は全角にする
+  assert.equal(outputFileName("原稿", 'A/B\\C:D*E?F"G<H>I|J'), "原稿_A／B＼C：D＊E？F＂G＜H＞I｜J.docx");
+  // 最後の空白とピリオドは取り除く。何も残らなければ「応募先」
+  assert.equal(outputFileName("原稿", "賞 ..."), "原稿_賞.docx");
+  assert.equal(outputFileName("原稿", "..."), "原稿_応募先.docx");
 });

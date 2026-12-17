@@ -1,6 +1,7 @@
 import { STYLE_RULES, type StyleRule } from "./core/style";
 import * as vscode from "vscode";
-import type { Preset, RubyAlign } from "./core/docx";
+import type { RubyAlign } from "./core/docx";
+import { DEFAULT_ENTRY, parseEntries, type Entry } from "./core/entries";
 
 
 function cfg() {
@@ -80,13 +81,23 @@ export function color(key: "kagikakko" | "nijuKagikakko" | "yamakakko" | "rubyNo
   return v === "" ? undefined : v;
 }
 
-export function presets(): Preset[] {
-  const list = cfg().get<Preset[]>("presets", []);
-  return list.filter((p) => p && p.name && p.chars > 0 && p.lines > 0);
+/** 応募先の一覧（1件もなければ「汎用」だけ） */
+export function entries(): Entry[] {
+  return parseEntries(cfg().get<unknown[]>("entries", []));
 }
 
-export function defaultPresetName(): string {
-  return cfg().get<string>("defaultPreset", "40字×30行");
+/** 新しいフォルダを開いたときに最初に選ぶ応募先の名前 */
+export function defaultEntryName(): string {
+  return cfg().get<string>("defaultEntry", DEFAULT_ENTRY.name);
+}
+
+/** 応募先の一覧をそのまま保存する */
+export async function saveEntries(list: Entry[]): Promise<void> {
+  await updateSetting("entries", list);
+}
+
+export async function setDefaultEntryName(name: string): Promise<void> {
+  await updateSetting("defaultEntry", name);
 }
 
 export function overwriteMode(): "ask" | "always" {
@@ -97,55 +108,10 @@ export function rubyAlign(): RubyAlign {
   return cfg().get<RubyAlign>("rubyAlign", "distributeSpace");
 }
 
-/** 応募用フォーマットを置くフォルダの、絶対パスまたはワークスペースからの相対パス。未設定なら undefined */
-export function formatFolder(): string | undefined {
-  const v = cfg().get<string>("formatFolder", "").trim();
-  return v === "" ? undefined : v;
-}
-
-export interface FormatRule {
-  minPages?: number;
-  maxPages?: number;
-  minChars?: number;
-  maxChars?: number;
-  /** 締切日（YYYY-MM-DD） */
-  deadline?: string;
-}
 
 export function previewFont(): string {
   const v = cfg().get<string>("preview.font", "").trim();
   return v === "" ? `"游明朝", "Yu Mincho", YuMincho, "Hiragino Mincho ProN", "ＭＳ 明朝", "MS Mincho", serif` : v;
-}
-
-/** 書式の名前ごとの応募規定（パネルの「規定を編集…」で入力したもの） */
-export function rulesByName(): Record<string, FormatRule> {
-  return cfg().get<Record<string, FormatRule>>("rules", {}) ?? {};
-}
-
-export async function setRules(name: string, rule: FormatRule): Promise<void> {
-  const all = { ...rulesByName() };
-  if (Object.keys(rule).length === 0) delete all[name];
-  else all[name] = rule;
-  await updateSetting("rules", all);
-}
-
-/** プリセットの一覧をそのまま保存する */
-export async function savePresets(list: Preset[]): Promise<void> {
-  await updateSetting("presets", list);
-}
-
-export async function setDefaultPresetName(name: string): Promise<void> {
-  await updateSetting("defaultPreset", name);
-}
-
-/** プリセットの名前を変えたときに、応募規定の名前を付け替える。newName が undefined なら消す */
-export async function renameRules(oldName: string, newName: string | undefined): Promise<void> {
-  const all = { ...rulesByName() };
-  if (!Object.prototype.hasOwnProperty.call(all, oldName)) return;
-  const r = all[oldName];
-  delete all[oldName];
-  if (newName !== undefined) all[newName] = r;
-  await updateSetting("rules", all);
 }
 
 export function targetFoldersRaw(): string[] {

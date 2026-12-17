@@ -1,99 +1,100 @@
-// 応募用フォーマットの一覧と、書式の読み取り結果の保持（仕様書 12.1・12.6）
+// 応募先の Word ファイル（各賞が配布する応募用 Word ファイル）の読み取り結果の保持（仕様書 12.1・12.6）
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { analyzeFormat, FormatInfo } from "./core/format";
-import { formatFolder } from "./config";
 
 export interface FormatEntry {
-  /** 表示名（ファイル名から拡張子を除いたもの） */
+  /** 応募先の名前 */
   name: string;
   uri: vscode.Uri;
-  /** 読み取り結果（読み取り中は undefined） */
+  /** 読み取り結果（読み取り中・失敗したときは undefined） */
   info?: FormatInfo;
   /** 読み取りに失敗したときの理由 */
   error?: string;
+  /** 読み取り中なら true */
+  loading?: boolean;
 }
 
-export class FormatLibrary implements vscode.Disposable {
-  private entries: FormatEntry[] = [];
-  private cache = new Map<string, { mtime: number; info?: FormatInfo; error?: string }>();
+interface Cached {
+  info?: FormatInfo;
+  error?: string;
+}
+
+/**
+ * 応募先で選んだ Word ファイルを読み、結果を覚えておく。
+ * 初めて頼まれたファイルは裏で読み始め、読み終わったら onDidChange で知らせる。
+ * ファイルが書き換わったり消えたりしたら、読み直す
+ */
+export class WordFormats implements vscode.Disposable {
+  private readonly cache = new Map<string, Cached>();
+  private readonly pending = new Set<string>();
+  private readonly watchers = new Map<string, vscode.FileSystemWatcher>();
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
-  private watcher: vscode.FileSystemWatcher | undefined;
 
   dispose(): void {
-    this.watcher?.dispose();
+    for (const w of this.watchers.values()) w.dispose();
+    this.watchers.clear();
     this.changed.dispose();
   }
 
-  list(): FormatEntry[] {
-    return this.entries;
-  }
-
-  get(name: string): FormatEntry | undefined {
-    return this.entries.find((e) => e.name === name);
-  }
-
-  /** 設定されたフォルダの場所（見つからなければ undefined） */
-  folderUri(): vscode.Uri | undefined {
-    const f = formatFolder();
-    if (!f) return undefined;
-    if (path.isAbsolute(f)) return vscode.Uri.file(f);
-    const ws = vscode.workspace.workspaceFolders?.[0];
-    return ws ? vscode.Uri.joinPath(ws.uri, f) : undefined;
-  }
-
-  /** フォルダを読み直す（設定が変わったとき・ファイルが増減したとき） */
-  async reload(): Promise<void> {
-    this.watcher?.dispose();
-    this.watcher = undefined;
-    const folder = this.folderUri();
-    if (!folder) {
-      this.entries = [];
-      this.changed.fire();
-      return;
+  /** 応募先の Word ファイルの読み取り結果 */
+  get(name: string, file: string): FormatEntry {
+    const uri = vscode.Uri.file(file);
+    const hit = this.cache.get(uri.fsPath);
+    if (!hit) {
+      void this.load(uri);
+      return { name, uri, loading: true };
     }
-    this.watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, "*.docx"));
-    const again = () => void this.reload();
-    this.watcher.onDidCreate(again);
-    this.watcher.onDidChange(again);
-    this.watcher.onDidDelete(again);
+    return { name, uri, info: hit.info, error: hit.error };
+  }
 
-    let names: string[] = [];
+  /** 使っている Word ファイルの一覧が変わったとき、使われなくなったファイルの監視をやめる */
+  sync(files: string[]): void {
+    const keep = new Set(files.map((f) => vscode.Uri.file(f).fsPath));
+    for (const [key, w] of this.watchers) {
+      if (keep.has(key)) continue;
+      w.dispose();
+      this.watchers.delete(key);
+      this.cache.delete(key);
+    }
+  }
+
+  private async load(uri: vscode.Uri): Promise<void> {
+    const key = uri.fsPath;
+    if (this.pending.has(key)) return;
+    this.pending.add(key);
+    const result: Cached = {};
     try {
-      const items = await vscode.workspace.fs.readDirectory(folder);
-      names = items
-        .filter(([n, t]) => t === vscode.FileType.File && n.toLowerCase().endsWith(".docx") && !n.startsWith("~$"))
-        .map(([n]) => n)
-        .sort((a, b) => a.localeCompare(b, "ja"));
-    } catch {
-      names = [];
-    }
-
-    const entries: FormatEntry[] = [];
-    for (const n of names) {
-      const uri = vscode.Uri.joinPath(folder, n);
-      const entry: FormatEntry = { name: n.replace(/\.docx$/i, ""), uri };
+      const data = await vscode.workspace.fs.readFile(uri);
       try {
-        const stat = await vscode.workspace.fs.stat(uri);
-        const hit = this.cache.get(uri.fsPath);
-        if (hit && hit.mtime === stat.mtime) {
-          entry.info = hit.info;
-          entry.error = hit.error;
-        } else {
-          try {
-            entry.info = await analyzeFormat(await vscode.workspace.fs.readFile(uri));
-          } catch (e) {
-            entry.error = (e as Error).message;
-          }
-          this.cache.set(uri.fsPath, { mtime: stat.mtime, info: entry.info, error: entry.error });
-        }
+        result.info = await analyzeFormat(data);
       } catch (e) {
-        entry.error = (e as Error).message;
+        result.error = `Word ファイルを読み取れません（${(e as Error).message}）`;
       }
-      entries.push(entry);
+    } catch {
+      result.error = "Word ファイルが見つかりません";
     }
-    this.entries = entries;
+    this.cache.set(key, result);
+    this.pending.delete(key);
+    this.watch(uri);
     this.changed.fire();
+  }
+
+  /** ファイルの変更・作成・削除を見張り、あれば読み直す */
+  private watch(uri: vscode.Uri): void {
+    const key = uri.fsPath;
+    if (this.watchers.has(key)) return;
+    const w = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(vscode.Uri.file(path.dirname(key)), path.basename(key))
+    );
+    const again = () => {
+      this.cache.delete(key);
+      void this.load(uri);
+    };
+    w.onDidChange(again);
+    w.onDidCreate(again);
+    w.onDidDelete(again);
+    this.watchers.set(key, w);
   }
 }

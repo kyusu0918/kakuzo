@@ -1,18 +1,20 @@
-// パネルで選んでいる書式（仕様書 10.5・12章・14章）
+// パネルで選んでいる応募先（仕様書 10.4・12章・14章）
 import * as vscode from "vscode";
 import { presetCapacity, type Preset } from "./core/docx";
 import type { LayoutRules } from "./core/linebreak";
 import type { RuleSet } from "./core/rules";
-import { defaultPresetName, presets, rulesByName } from "./config";
-import { FormatEntry, FormatLibrary } from "./formats";
+import { defaultEntryName, entries } from "./config";
+import { isWordFormat, presetOf, type Entry } from "./core/entries";
+import { FormatEntry, WordFormats } from "./formats";
 
-const KEY = "kakuzo.selected";
+const KEY = "kakuzo.selectedEntry";
 const COVER_KEY = "kakuzo.fillCover";
 const TITLES_KEY = "kakuzo.titles";
 
+/** 選んでいる応募先。書式が字数×行数なら preset、Word ファイルなら format */
 export type Output =
-  | { kind: "preset"; name: string; preset: Preset; rules: RuleSet }
-  | { kind: "format"; name: string; format: FormatEntry; rules: RuleSet };
+  | { kind: "preset"; name: string; preset: Preset; rules: RuleSet; entry: Entry }
+  | { kind: "format"; name: string; format: FormatEntry; rules: RuleSet; entry: Entry };
 
 /** 試算・プレビューに使う「何文字×何行」 */
 export interface Grid {
@@ -21,7 +23,7 @@ export interface Grid {
   vertical: boolean;
   /** 1行に入る全角の幅（字送りの端数を含む） */
   capacity: number;
-  /** 折り返しの決まり。プリセットは Word の既定、応募用フォーマットはそのファイルの設定 */
+  /** 折り返しの決まり。字数×行数の書式は Word の既定、Word ファイルはそのファイルの設定 */
   rules?: LayoutRules;
 }
 
@@ -37,72 +39,47 @@ export function gridOf(o: Output): Grid | undefined {
   return i ? { chars: i.chars, lines: i.lines, vertical: i.vertical, capacity: i.capacity, rules: i.rules } : undefined;
 }
 
-/** 書式の名前に付いている応募規定 */
-function rulesFor(name: string): RuleSet {
-  const r = rulesByName()[name] ?? {};
-  return { minPages: r.minPages, maxPages: r.maxPages, minChars: r.minChars, maxChars: r.maxChars, deadline: r.deadline };
-}
-
 export class Selection {
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
-    readonly formats: FormatLibrary
+    readonly words: WordFormats
   ) {}
 
   dispose(): void {
     this.changed.dispose();
   }
 
-  private stored(): { kind: "preset" | "format"; name: string } | undefined {
-    return this.context.workspaceState.get<{ kind: "preset" | "format"; name: string }>(KEY);
+  /** 応募先から、試算・プレビュー・Word 出力に使う形を作る */
+  outputOf(e: Entry): Output {
+    const rules = e.rules ?? {};
+    if (isWordFormat(e.format)) return { kind: "format", name: e.name, format: this.words.get(e.name, e.format.wordFile), rules, entry: e };
+    return { kind: "preset", name: e.name, preset: presetOf(e.name, e.format, e.description), rules, entry: e };
   }
 
-  private basePreset(name?: string): Preset | undefined {
-    const list = presets();
-    return (
-      (name ? list.find((p) => p.name === name) : undefined) ??
-      list.find((p) => p.name === defaultPresetName()) ??
-      list[0]
-    );
+  /** 選んでいる応募先（このフォルダで選んだもの → 既定の応募先 → 一覧の先頭） */
+  current(): Output {
+    const list = entries();
+    const name = this.context.workspaceState.get<string>(KEY);
+    const e = list.find((x) => x.name === name) ?? list.find((x) => x.name === defaultEntryName()) ?? list[0];
+    return this.outputOf(e);
   }
 
-  /** 選んでいる書式 */
-  current(): Output | undefined {
-    const s = this.stored();
-    if (s?.kind === "format") {
-      const f = this.formats.get(s.name);
-      if (f) return { kind: "format", name: f.name, format: f, rules: rulesFor(f.name) };
-    }
-    const b = this.basePreset(s?.kind === "preset" ? s.name : undefined);
-    if (!b) return undefined;
-    const preset: Preset = {
-      ...b,
-      vertical: b.vertical ?? true,
-      font: b.font ?? "ＭＳ 明朝",
-      marginMm: b.marginMm ?? 25,
-    };
-    const rules = rulesFor(b.name);
-    return { kind: "preset", name: b.name, preset, rules };
-  }
-
-  async select(kind: "preset" | "format", name: string): Promise<void> {
-    await this.context.workspaceState.update(KEY, { kind, name });
+  async select(name: string): Promise<void> {
+    await this.context.workspaceState.update(KEY, name);
     this.changed.fire();
   }
 
-  /** プリセットの名前が変わったとき、選んでいる書式も引き継ぐ */
-  async renamePreset(oldName: string, newName: string): Promise<void> {
-    const s = this.stored();
-    if (s?.kind === "preset" && s.name === oldName) await this.context.workspaceState.update(KEY, { kind: "preset", name: newName });
+  /** 応募先の名前が変わったとき、選んでいる応募先も引き継ぐ */
+  async renameEntry(oldName: string, newName: string): Promise<void> {
+    if (this.context.workspaceState.get<string>(KEY) === oldName) await this.context.workspaceState.update(KEY, newName);
   }
 
-  /** プリセットが消されたとき、選んでいたなら既定のプリセットに戻す */
-  async presetDeleted(name: string): Promise<void> {
-    const s = this.stored();
-    if (s?.kind === "preset" && s.name === name) await this.context.workspaceState.update(KEY, undefined);
+  /** 応募先が消されたとき、選んでいたなら既定の応募先に戻す */
+  async entryDeleted(name: string): Promise<void> {
+    if (this.context.workspaceState.get<string>(KEY) === name) await this.context.workspaceState.update(KEY, undefined);
   }
 
   /** 表紙に作品名と枚数を入れるか */

@@ -6,7 +6,8 @@ import { estimate, formatGenko, formatNumber, genkoOf, GENKO_LINES, measure } fr
 import { buildDocx, computeLayout, Preset } from "./core/docx";
 import { fillFormat } from "./core/format";
 import { splitLines } from "./core/text";
-import { genkoKinsoku, overwriteMode, presets, rubyAlign } from "./config";
+import { entries, genkoKinsoku, overwriteMode, rubyAlign } from "./config";
+import { isWordFormat, outputFileName } from "./core/entries";
 import { gridOf, Output, Selection } from "./selection";
 import { isTargetDocument } from "./target";
 import { log } from "./log";
@@ -40,44 +41,27 @@ export function coverPages(text: string): string {
   return toFullWidthDigits(`${Math.ceil(genkoOf(measure(text), genkoKinsoku()) / GENKO_LINES)}`) + "枚";
 }
 
-/** パネルで選んでいる書式で変換（パネルを使っていなければ既定のプリセット） */
+/** パネルで選んでいる応募先の書式で変換（このフォルダで選んでいなければ既定の応募先） */
 export async function convertWithSelection(selection: Selection): Promise<void> {
   const doc = activeManuscript();
   if (!doc) return;
-  const output = selection.current();
-  if (!output) {
-    void vscode.window.showErrorMessage("書式プリセットがありません。設定「kakuzo.presets」を確認してください。");
-    return;
-  }
-  await convertDocument(doc, output, selection);
+  await convertDocument(doc, selection.current(), selection);
 }
 
-/** 書式を選んで変換（プリセットと応募用フォーマット） */
+/** 応募先を選んで変換 */
 export async function convertWithPick(selection: Selection): Promise<void> {
   const doc = activeManuscript();
   if (!doc) return;
-  type Item = vscode.QuickPickItem & { output?: Output };
-  const items: Item[] = [{ label: "プリセット", kind: vscode.QuickPickItemKind.Separator }];
-  for (const p of presets()) {
-    items.push({
-      label: p.name,
-      description: describePreset(p),
-      output: { kind: "preset", name: p.name, preset: p, rules: {} },
-    });
-  }
-  const formats = selection.formats.list();
-  if (formats.length > 0) {
-    items.push({ label: "応募用フォーマット", kind: vscode.QuickPickItemKind.Separator });
-    for (const f of formats) {
-      items.push({
-        label: f.name,
-        description: f.info ? `推定 ${f.info.chars}字×${f.info.lines}行` : f.error ? "読み取れません" : "",
-        output: { kind: "format", name: f.name, format: f, rules: {} },
-      });
-    }
-  }
-  const picked = await vscode.window.showQuickPick(items, { placeHolder: "Wordに出力する書式を選んでください" });
-  if (picked?.output) await convertDocument(doc, picked.output, selection);
+  type Item = vscode.QuickPickItem & { name: string };
+  const items: Item[] = entries().map((e) => ({
+    label: e.name,
+    description: isWordFormat(e.format) ? `Word ファイル（${path.basename(e.format.wordFile)}）` : describePreset({ name: e.name, ...e.format }),
+    name: e.name,
+  }));
+  const picked = await vscode.window.showQuickPick(items, { placeHolder: "Wordに出力する応募先を選んでください" });
+  if (!picked) return;
+  const entry = entries().find((e) => e.name === picked.name);
+  if (entry) await convertDocument(doc, selection.outputOf(entry), selection);
 }
 
 async function exists(uri: vscode.Uri): Promise<boolean> {
@@ -96,14 +80,15 @@ export async function convertDocument(doc: vscode.TextDocument, output: Output, 
   const lines = splitLines(text);
   const src = doc.uri.fsPath;
   const stem = path.basename(src, path.extname(src));
-  const fileName =
-    output.kind === "preset" ? `${stem}_${output.preset.chars}x${output.preset.lines}.docx` : `${stem}_${output.name}.docx`;
+  const fileName = outputFileName(stem, output.name);
   const out = vscode.Uri.file(path.join(path.dirname(src), fileName));
 
   if (output.kind === "format" && !output.format.info) {
-    void vscode.window.showErrorMessage(
-      `応募用フォーマット「${output.name}」を読み取れませんでした。${output.format.error ? `（${output.format.error}）` : ""}`
-    );
+    if (output.format.loading) {
+      void vscode.window.showInformationMessage(`応募先「${output.name}」の Word ファイルを読み取り中です。少し待ってから、もう一度出力してください。`);
+    } else {
+      void vscode.window.showErrorMessage(`応募先「${output.name}」の Word ファイルを使えません。${output.format.error ? `${output.format.error}。` : ""}`);
+    }
     return;
   }
 
@@ -174,7 +159,7 @@ export async function convertDocument(doc: vscode.TextDocument, output: Output, 
   }
 }
 
-/** プリセットの文字の大きさ（パネルの試算用） */
+/** 字数×行数の書式での文字の大きさ（パネルの試算用） */
 export function presetFontPt(p: Preset): { fontPt: number; small: boolean } {
   const l = computeLayout(p);
   return { fontPt: l.fontPt, small: l.charPitch < 9 };
