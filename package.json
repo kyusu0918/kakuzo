@@ -1,7 +1,7 @@
 {
   "name": "kakuzo",
   "displayName": "kakuzo（書く造）— 新人賞・公募のための原稿ツール",
-  "description": "小説の新人賞・公募に応募する人のための執筆支援：原稿用紙換算の枚数・今日の進捗・セリフの色分け・応募先の書式（何文字×何行、各賞の応募用フォーマット）でのプレビューとWord出力",
+  "description": "小説の新人賞・公募に応募する人のための執筆支援：原稿用紙換算の枚数・今日の進捗・セリフの色分け・応募先ごとの書式でのプレビューとWord出力",
   "version": "0.3.0",
   "publisher": "kyusu0918",
   "icon": "images/icon.png",
@@ -313,31 +313,31 @@
         "kakuzo.check.ellipsis": {
           "type": "boolean",
           "default": true,
-          "description": "原稿作法チェック：「…」「―」が奇数個のとき（「……」「――」のように偶数個で書く）に知らせる",
+          "description": "原稿作法チェック：「…」「―」が奇数個のとき（「……」「――」のように偶数個で書く）に知らせます。",
           "order": 50
         },
         "kakuzo.check.spaceAfterMark": {
           "type": "boolean",
           "default": true,
-          "description": "原稿作法チェック：「！」「？」の後に全角スペースがないとき（閉じ括弧の前と行末は除く）に知らせる",
+          "description": "原稿作法チェック：「！」「？」の後に全角スペースがないとき（閉じ括弧の前と行末は除く）に知らせます。",
           "order": 51
         },
         "kakuzo.check.periodBeforeBracket": {
           "type": "boolean",
           "default": true,
-          "description": "原稿作法チェック：閉じ括弧（」』）の直前に「。」があるときに知らせる",
+          "description": "原稿作法チェック：閉じ括弧（」』）の直前に「。」があるときに知らせます。",
           "order": 52
         },
         "kakuzo.check.indent": {
           "type": "boolean",
           "default": true,
-          "description": "原稿作法チェック：段落の頭が一字下げ（全角スペース）になっていないとき（括弧などで始まる行は除く）に知らせる",
+          "description": "原稿作法チェック：段落の頭が一字下げ（全角スペース）になっていないとき（括弧などで始まる行は除く）に知らせます。",
           "order": 53
         },
         "kakuzo.check.halfWidth": {
           "type": "boolean",
           "default": true,
-          "description": "原稿作法チェック：半角の「!」「?」「...」があるときに知らせる",
+          "description": "原稿作法チェック：半角の「!」「?」「...」があるときに知らせます。",
           "order": 54
         }
       }

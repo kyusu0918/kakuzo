@@ -78,9 +78,9 @@ export class StatusView implements vscode.Disposable {
       const pages = grid && fl !== undefined ? `｜${formatPages(fl, grid.lines)}（${sheetNumber(fl, grid.lines)}頁目）` : "";
       this.count.text = `$(file-text) ${formatGenko(genko)}（${sheets}枚目）${pages}（${formatNumber(m.chars)}字）`;
       this.count.tooltip =
-        `「枚」は20字×20行の原稿用紙換算で、空行も数えます。${kinsoku ? "句読点のぶら下げなどの禁則処理もします" : "禁則処理はしません"}。原稿用紙${sheets}枚目まで使っています` +
-        (grid && fl !== undefined ? `\n「頁」は選んでいる書式の${gridName}での枚数です。${sheetNumber(fl, grid.lines)}頁目まで使っています` : "") +
-        "\n最後のかっこ内は、スペースを含めない本文の文字数です。クリックでプレビューを開きます";
+        `「枚」は20字×20行の原稿用紙換算で、空行も数えます。${kinsoku ? "句読点のぶら下げなどの禁則処理もします" : "禁則処理はしません"}。原稿用紙${sheets}枚目まで使っています。` +
+        (grid && fl !== undefined ? `\n「頁」は選んでいる書式の${gridName}での枚数です。${sheetNumber(fl, grid.lines)}頁目まで使っています。` : "") +
+        "\n最後のかっこ内は、スペースを含めない本文の文字数です。クリックでプレビューを開きます。";
       this.count.show();
     } else {
       this.count.hide();
@@ -94,15 +94,15 @@ export class StatusView implements vscode.Disposable {
       const pages = grid && fd !== undefined ? `｜${formatSignedPages(fd, grid.lines)}` : "";
       this.today.text = `$(edit) ${label} ${formatSignedGenko(genkoOf(diff, kinsoku))}${pages}（${formatSignedNumber(diff.chars)}字）`;
       this.today.tooltip = new vscode.MarkdownString(
-        `**今日の進捗**\n\n開いている原稿の、今日最初に数えたときからの増減` +
-          (pages ? `（「頁」は ${gridName} での増減）` : "") +
-          `\n\n区切り時刻：${dayBoundary()}\n\nクリックでパネルを開きます`
+        `**今日の進捗**\n\n開いている原稿の、今日最初に数えたときからの増減です。` +
+          (pages ? `「頁」は ${gridName} での増減です。` : "") +
+          `\n\n区切り時刻：${dayBoundary()}\n\nクリックでサイドバーを開きます。`
       );
       this.today.show();
     } else {
       this.today.hide();
     }
-    // 応募規定（パネルで選んでいる書式に規定があるときだけ）
+    // 応募規定（サイドバーで選んでいる応募先に規定があるときだけ）
     const summary =
       active && m && base
         ? summarizeRules(
@@ -128,14 +128,14 @@ export class StatusView implements vscode.Disposable {
             ? new vscode.ThemeColor("statusBarItem.warningBackground")
             : undefined;
       this.rules.tooltip = new vscode.MarkdownString(
-        `**応募規定（応募先：${base.name}）**\n\n${summary.lines.map((l) => `- ${l}`).join("\n")}\n\n数え方は賞によって異なるため目安です。クリックでパネルを開きます`
+        `**応募規定（応募先：${base.name}）**\n\n${summary.lines.map((l) => `- ${l}`).join("\n")}\n\n数え方は賞によって異なるため目安です。クリックでサイドバーを開きます。`
       );
       this.rules.show();
     } else {
       this.rules.hide();
     }
 
-    // 締切（パネルで選んでいる書式に締切日があるときだけ）
+    // 締切（サイドバーで選んでいる応募先に締切日があるときだけ）
     const dl = active && base ? deadlineInfo(base.rules.deadline) : undefined;
     if (dl && base) {
       this.deadline.text = `$(calendar) ${dl.statusText}`;
@@ -145,7 +145,7 @@ export class StatusView implements vscode.Disposable {
           : dl.status === "near"
             ? new vscode.ThemeColor("statusBarItem.warningBackground")
             : undefined;
-      this.deadline.tooltip = `${base.name}の締切：${dl.dateText}。クリックでパネルを開きます`;
+      this.deadline.tooltip = `${base.name}の締切は${dl.dateText}です。クリックでサイドバーを開きます。`;
       this.deadline.show();
     } else {
       this.deadline.hide();
