@@ -31,6 +31,36 @@ export async function updateSetting(key: string, value: unknown): Promise<void> 
   await cfg().update(key, value, target);
 }
 
+/** .txt（プレーンテキスト）で単語の補完を出さないための設定。ユーザー設定の [plaintext] に書く */
+const TXT_SUGGEST_OFF: Record<string, unknown> = {
+  "editor.wordBasedSuggestions": "off",
+  "editor.quickSuggestions": { other: "off", comments: "off", strings: "off" },
+  "editor.suggestOnTriggerCharacters": false,
+};
+
+function plaintextConfig() {
+  return vscode.workspace.getConfiguration(undefined, { languageId: "plaintext" });
+}
+
+/** ユーザー設定の [plaintext] で、単語の補完を出さない設定になっているか（3つともそろっているときだけ true） */
+export function txtSuggestOff(): boolean {
+  const c = plaintextConfig();
+  return Object.entries(TXT_SUGGEST_OFF).every(
+    ([key, value]) => JSON.stringify(c.inspect(key)?.globalLanguageValue) === JSON.stringify(value)
+  );
+}
+
+/**
+ * .txt で単語の補完を出さないかを切り替える。ユーザー設定（今のプロファイル）の [plaintext] に書く。
+ * オフにするときは書いた値を消して、VS Code の既定に戻す
+ */
+export async function setTxtSuggestOff(on: boolean): Promise<void> {
+  const c = plaintextConfig();
+  for (const [key, value] of Object.entries(TXT_SUGGEST_OFF)) {
+    await c.update(key, on ? value : undefined, vscode.ConfigurationTarget.Global, true);
+  }
+}
+
 export function showDialogueColor(): boolean {
   return cfg().get<boolean>("showDialogueColor", true);
 }

@@ -116,6 +116,9 @@ export function activate(context: vscode.ExtensionContext): void {
       if (e.affectsConfiguration("kakuzo")) {
         refresh();
         preview.refresh();
+      } else if (e.affectsConfiguration("editor", { languageId: "plaintext" })) {
+        // .txt の補完の設定（パネルのチェックボックス）は、設定ファイルを手で書き換えたときも表示を合わせる
+        refresh();
       }
     })
   );

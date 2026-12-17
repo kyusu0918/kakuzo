@@ -37,6 +37,8 @@ import {
   showFullWidthSpace,
   enabledStyleRules,
   genkoKinsoku,
+  setTxtSuggestOff,
+  txtSuggestOff,
   updateSetting,
 } from "./config";
 import type { Preset } from "./core/docx";
@@ -50,6 +52,7 @@ import { Tracker } from "./tracker";
 type Msg =
   | { type: "ready" }
   | { type: "toggle"; key: "showDialogueColor" | "showFullWidthSpace" | "genkoKinsoku"; value: boolean }
+  | { type: "txtSuggestOff"; value: boolean }
   | { type: "reset" }
   | { type: "select"; kind: "preset" | "format"; name: string }
   | { type: "rules"; rules: RuleSet }
@@ -124,6 +127,9 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
         break;
       case "toggle":
         await updateSetting(m.key, m.value);
+        break;
+      case "txtSuggestOff":
+        await setTxtSuggestOff(m.value);
         break;
       case "reset":
         await vscode.commands.executeCommand("kakuzo.resetProgress", this.target?.uri);
@@ -401,6 +407,7 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
         dialogue: showDialogueColor(),
         space: showFullWidthSpace(),
         genkoKinsoku: genkoKinsoku(),
+        txtSuggestOff: txtSuggestOff(),
         colors: {
           kagikakko: color("kagikakko") ?? "",
           nijuKagikakko: color("nijuKagikakko") ?? "",
@@ -601,6 +608,10 @@ function html(webview: vscode.Webview): string {
     <div class="row"><label><input type="checkbox" id="genkoKinsoku"> 400字詰換算でも禁則処理をする</label></div>
     <div class="note">オンにすると、行頭の句読点を前の行にぶら下げるなど、原稿用紙の書き方に近い数え方になります。オフのときは禁則処理をせず、20字ごとに機械的に折り返して数えます。選んでいる書式での頁数は、Word と同じく常に禁則処理をして数えます</div>
 
+    <div class="sub">入力</div>
+    <div class="row"><label><input type="checkbox" id="txtSuggestOff"> .txt で単語の補完を出さない</label></div>
+    <div class="note">原稿以外の .txt にも効きます</div>
+
     <div class="sub">原稿作法チェック</div>
     <div id="checkList"></div>
     <div class="note">引っかかった箇所に波線を引き、「問題」パネルにも出します。直し方が決まっているものは、電球（Ctrl+.）から直せます</div>
@@ -658,6 +669,7 @@ function html(webview: vscode.Webview): string {
   $("dialogue").addEventListener("change", (e) => send({ type: "toggle", key: "showDialogueColor", value: e.target.checked }));
   $("space").addEventListener("change", (e) => send({ type: "toggle", key: "showFullWidthSpace", value: e.target.checked }));
   $("genkoKinsoku").addEventListener("change", (e) => send({ type: "toggle", key: "genkoKinsoku", value: e.target.checked }));
+  $("txtSuggestOff").addEventListener("change", (e) => send({ type: "txtSuggestOff", value: e.target.checked }));
   $("reset").addEventListener("click", () => send({ type: "reset" }));
   $("format").addEventListener("change", (e) => {
     const v = e.target.value, i = v.indexOf(":");
@@ -885,6 +897,7 @@ function html(webview: vscode.Webview): string {
     $("dialogue").checked = st.dialogue;
     $("space").checked = st.space;
     $("genkoKinsoku").checked = st.genkoKinsoku;
+    $("txtSuggestOff").checked = st.txtSuggestOff;
     $("dialogueColors").classList.toggle("muted", !st.dialogue);
     $("spaceColors").classList.toggle("muted", !st.space);
     $("checkList").innerHTML = st.checks.map((c) =>
