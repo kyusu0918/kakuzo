@@ -2,7 +2,7 @@
   "name": "kakuzo",
   "displayName": "kakuzo（書くぞ）— 新人賞・公募のための原稿ツール",
   "description": "小説の新人賞・公募に応募する人のための執筆支援：原稿用紙換算の枚数・今日の進捗・セリフの色分け・応募先の書式（何文字×何行、各賞の応募用フォーマット）でのプレビューとWord出力",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "kyusu0918",
   "icon": "images/icon.png",
   "license": "MIT",
@@ -54,8 +54,8 @@
         "category": "kakuzo"
       },
       {
-        "command": "kakuzo.editPresets",
-        "title": "書式プリセットを編集（サイドバーを開く）",
+        "command": "kakuzo.editEntries",
+        "title": "応募先を編集（サイドバーを開く）",
         "category": "kakuzo"
       },
       {
@@ -169,99 +169,105 @@
           "markdownDescription": "全角スペースの枠の色。`#a6a6a6` のように指定します。空欄ならテーマに合わせた灰色。",
           "order": 16
         },
-        "kakuzo.presets": {
+        "kakuzo.entries": {
           "type": "array",
           "items": {
             "type": "object",
             "required": [
               "name",
-              "chars",
-              "lines"
+              "format"
             ],
             "properties": {
               "name": {
-                "type": "string"
-              },
-              "chars": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "lines": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "vertical": {
-                "type": "boolean",
-                "default": true
-              },
-              "font": {
                 "type": "string",
-                "default": "ＭＳ 明朝"
+                "description": "応募先の名前（サイドバーの一覧に出る）"
               },
-              "marginMm": {
-                "type": "number",
-                "default": 25
+              "format": {
+                "type": "object",
+                "description": "書式。字数×行数を指定するなら chars・lines など、Word ファイルを使うなら wordFile",
+                "properties": {
+                  "chars": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "1行の文字数"
+                  },
+                  "lines": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "1ページの行数"
+                  },
+                  "vertical": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "縦書きなら true"
+                  },
+                  "font": {
+                    "type": "string",
+                    "default": "ＭＳ 明朝"
+                  },
+                  "marginMm": {
+                    "type": "number",
+                    "default": 25,
+                    "description": "余白のミリ数"
+                  },
+                  "wordFile": {
+                    "type": "string",
+                    "description": "各賞が配布する Word ファイル（.docx）の絶対パス"
+                  }
+                }
+              },
+              "rules": {
+                "type": "object",
+                "properties": {
+                  "minPages": {
+                    "type": "number",
+                    "description": "枚数の下限（pageUnit の単位。空行込み）"
+                  },
+                  "maxPages": {
+                    "type": "number",
+                    "description": "枚数の上限（pageUnit の単位。空行込み）"
+                  },
+                  "pageUnit": {
+                    "type": "string",
+                    "enum": [
+                      "format",
+                      "genko"
+                    ],
+                    "enumDescriptions": [
+                      "その書式（何文字×何行）の頁数",
+                      "400字詰換算の枚数"
+                    ],
+                    "description": "枚数の規定の単位（省略時は400字詰換算の枚数）"
+                  },
+                  "minChars": {
+                    "type": "number",
+                    "description": "文字数の下限（スペースを含めない）"
+                  },
+                  "maxChars": {
+                    "type": "number",
+                    "description": "文字数の上限（スペースを含めない）"
+                  },
+                  "deadline": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2})?$",
+                    "description": "締切（YYYY-MM-DD、時刻があれば YYYY-MM-DDTHH:MM）"
+                  }
+                }
               },
               "description": {
                 "type": "string",
-                "description": "サイドバーで書式を選んだときに出す説明"
+                "description": "応募先を選んだときに出す説明"
               }
             }
           },
-          "default": [
-            {
-              "name": "40字×30行",
-              "chars": 40,
-              "lines": 30,
-              "vertical": true,
-              "font": "ＭＳ 明朝",
-              "marginMm": 25,
-              "description": "純文学系の新人賞に多い書式です（新潮新人賞・文學界新人賞・文藝賞・太宰治賞など）"
-            },
-            {
-              "name": "42字×34行",
-              "chars": 42,
-              "lines": 34,
-              "vertical": true,
-              "font": "ＭＳ 明朝",
-              "marginMm": 25,
-              "description": "ライトノベル系の新人賞に多い書式です（電撃小説大賞・小学館ライトノベル大賞・GA文庫大賞など）"
-            },
-            {
-              "name": "40字×40行",
-              "chars": 40,
-              "lines": 40,
-              "vertical": true,
-              "font": "ＭＳ 明朝",
-              "marginMm": 25,
-              "description": "『このミステリーがすごい!』大賞などの書式です"
-            },
-            {
-              "name": "30字×40行",
-              "chars": 30,
-              "lines": 40,
-              "vertical": true,
-              "font": "ＭＳ 明朝",
-              "marginMm": 25,
-              "description": "江戸川乱歩賞・すばる文学賞などの書式です"
-            },
-            {
-              "name": "20字×20行",
-              "chars": 20,
-              "lines": 20,
-              "vertical": true,
-              "font": "ＭＳ 明朝",
-              "marginMm": 25,
-              "description": "400字詰原稿用紙と同じ書式です"
-            }
-          ],
-          "markdownDescription": "書式プリセットの一覧。`name`＝名前、`chars`＝1行の文字数、`lines`＝1ページの行数、`vertical`＝縦書きなら true、`font`＝フォント、`marginMm`＝余白のミリ数、`description`＝説明。サイドバーの「設定」→「プリセット」で編集できます。",
+          "default": [],
+          "markdownDescription": "応募先の一覧。`name`＝名前、`format`＝書式（字数×行数を指定するなら `chars`・`lines`・`vertical`・`font`・`marginMm`、Word ファイルを使うなら `wordFile`）、`rules`＝応募規定と締切、`description`＝説明。サイドバーの「応募先・書式」で追加・編集できます。1件もないときは「汎用」（40字×30行・縦書き）を使います。",
           "order": 20
         },
-        "kakuzo.defaultPreset": {
+        "kakuzo.defaultEntry": {
           "type": "string",
-          "default": "40字×30行",
-          "description": "新しいフォルダを開いたときに最初に選ばれるプリセットの名前。",
+          "default": "汎用",
+          "description": "新しいフォルダを開いたときに最初に選ばれる応募先の名前。",
           "order": 21
         },
         "kakuzo.overwrite": {
@@ -298,61 +304,11 @@
             "右（縦書きでは下）"
           ]
         },
-        "kakuzo.formatFolder": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "応募用フォーマット（各賞が配布する Word ファイル）を置いたフォルダ。絶対パス、またはワークスペースからの相対パス。中の `.docx` がサイドバーの書式に「応募用フォーマット」として並びます。",
-          "order": 22
-        },
         "kakuzo.preview.font": {
           "type": "string",
           "default": "",
           "markdownDescription": "プレビューのフォント。CSS の `font-family` の書き方で指定します。空欄なら明朝体。",
           "order": 40
-        },
-        "kakuzo.rules": {
-          "type": "object",
-          "default": {},
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "minPages": {
-                "type": "number",
-                "description": "枚数の下限（pageUnit の単位。空行込み）"
-              },
-              "maxPages": {
-                "type": "number",
-                "description": "枚数の上限（pageUnit の単位。空行込み）"
-              },
-              "pageUnit": {
-                "type": "string",
-                "enum": [
-                  "format",
-                  "genko"
-                ],
-                "enumDescriptions": [
-                  "その書式（何文字×何行）の頁数",
-                  "400字詰換算の枚数"
-                ],
-                "description": "枚数の規定の単位（省略時は400字詰換算の枚数）"
-              },
-              "minChars": {
-                "type": "number",
-                "description": "文字数の下限（スペースを含めない）"
-              },
-              "maxChars": {
-                "type": "number",
-                "description": "文字数の上限（スペースを含めない）"
-              },
-              "deadline": {
-                "type": "string",
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2})?$",
-                "description": "締切（YYYY-MM-DD、時刻があれば YYYY-MM-DDTHH:MM）"
-              }
-            }
-          },
-          "markdownDescription": "書式（プリセット・応募用フォーマット）の名前ごとの応募規定と締切。サイドバーの「規定を編集…」で入力できます。例：`{ \"〇〇小説賞\": { \"minPages\": 80, \"maxPages\": 130, \"pageUnit\": \"format\", \"deadline\": \"2027-03-31T17:00\" } }`",
-          "order": 23
         },
         "kakuzo.check.ellipsis": {
           "type": "boolean",

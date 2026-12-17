@@ -144,7 +144,12 @@ export class Preview implements vscode.Disposable {
     const grid = out ? gridOf(out) : undefined;
     if (!out || !grid) {
       panel.title = `プレビュー：${name}`;
-      const reason = out?.kind === "format" ? `応募用フォーマット「${out.name}」を読み取れません` : "書式がありません";
+      const reason =
+        out.kind === "format"
+          ? out.format.loading
+            ? `応募先「${out.name}」の Word ファイルを読み取り中です`
+            : `応募先「${out.name}」の Word ファイルを使えません（${out.format.error ?? "読み取れません"}）`
+          : "書式がありません";
       void panel.webview.postMessage({ type: "render", body: "", note: `${name}　${reason}`, mode: "manuscript" });
       return;
     }

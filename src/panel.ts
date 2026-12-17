@@ -17,22 +17,20 @@ import {
   GENKO_LINES,
   measure,
 } from "./core/count";
-import { deadlineInfo, hasRules, judgeChars, judgePageRule, rangeText, RuleSet } from "./core/rules";
+import { deadlineInfo, hasRules, judgeChars, judgePageRule, rangeText } from "./core/rules";
+import { isWordFormat, outputFileName, parseEntry, validateEntry, type Entry } from "./core/entries";
 import { STYLE_RULES, type StyleRule } from "./core/style";
 import {
   color,
   dayBoundary,
-  defaultPresetName,
+  defaultEntryName,
+  entries,
   overwriteSetting,
   previewFontRaw,
   rubyAlign,
   targetFoldersRaw,
-  formatFolder,
-  presets,
-  renameRules,
-  savePresets,
-  setDefaultPresetName,
-  setRules,
+  saveEntries,
+  setDefaultEntryName,
   showDialogueColor,
   showFullWidthSpace,
   enabledStyleRules,
@@ -41,7 +39,6 @@ import {
   txtSuggestOff,
   updateSetting,
 } from "./config";
-import type { Preset } from "./core/docx";
 import { SWATCH } from "./decorations";
 import { convertDocument, describePreset, presetFontPt } from "./convert";
 import { Preview } from "./preview";
@@ -54,15 +51,13 @@ type Msg =
   | { type: "toggle"; key: "showDialogueColor" | "showFullWidthSpace" | "genkoKinsoku"; value: boolean }
   | { type: "txtSuggestOff"; value: boolean }
   | { type: "reset" }
-  | { type: "select"; kind: "preset" | "format"; name: string }
-  | { type: "rules"; rules: RuleSet }
+  | { type: "select"; name: string }
   | { type: "title"; value: string }
   | { type: "cover"; value: boolean }
-  | { type: "savePreset"; original?: string; preset: Preset }
-  | { type: "deletePreset"; name: string }
-  | { type: "setDefaultPreset"; name: string }
+  | { type: "saveEntry"; original?: string; entry: unknown; makeDefault: boolean }
+  | { type: "deleteEntry"; name: string }
+  | { type: "pickWordFile"; current?: string }
   | { type: "setColor"; key: string; value: string }
-  | { type: "pickFormatFolder" }
   | { type: "setTargetFolders"; items: string[] }
   | { type: "setDayBoundary"; value: string }
   | { type: "setRubyAlign"; value: string }
@@ -135,34 +130,28 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
         await vscode.commands.executeCommand("kakuzo.resetProgress", this.target?.uri);
         break;
       case "select":
-        await this.selection.select(m.kind, m.name);
+        await this.selection.select(m.name);
         break;
-      case "rules": {
-        const out = this.selection.current();
-        if (out) await setRules(out.name, clean(m.rules));
-        break;
-      }
       case "title":
         if (this.target) await this.selection.setTitle(this.target.uri.fsPath, m.value);
         break;
       case "cover":
         await this.selection.setFillCover(m.value);
         break;
-      case "savePreset":
-        await this.savePreset(m.original, m.preset);
+      case "saveEntry": {
+        const error = await this.saveEntry(m.original, m.entry, m.makeDefault);
+        await this.view?.webview.postMessage({ type: "entrySaved", ok: error === undefined, error });
         break;
-      case "deletePreset":
-        await this.deletePreset(m.name);
+      }
+      case "deleteEntry":
+        if (await this.deleteEntry(m.name)) await this.view?.webview.postMessage({ type: "entryDeleted" });
         break;
-      case "setDefaultPreset":
-        await setDefaultPresetName(m.name);
+      case "pickWordFile":
+        await this.pickWordFile(m.current);
         break;
       case "setColor":
         if (/^(kagikakko|nijuKagikakko|yamakakko|rubyNotation|fullWidthSpace)$/.test(m.key))
           await updateSetting(`color.${m.key}`, m.value);
-        break;
-      case "pickFormatFolder":
-        await this.pickFormatFolder();
         break;
       case "setTargetFolders":
         await this.setTargetFolders(m.items);
@@ -201,54 +190,45 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
     this.refresh(0);
   }
 
-  /** プリセットを追加・変更して保存する。名前を変えたら、応募規定と選択も引き継ぐ */
-  private async savePreset(original: string | undefined, p: Preset): Promise<void> {
-    const name = (p.name ?? "").trim();
-    const chars = Math.floor(Number(p.chars));
-    const lines = Math.floor(Number(p.lines));
-    const margin = Number(p.marginMm);
-    const list = presets();
-    if (name === "") return void vscode.window.showWarningMessage("プリセットの名前を入れてください。");
-    if (!(chars > 0 && lines > 0)) return void vscode.window.showWarningMessage("字数と行数は1以上の数を入れてください。");
-    if (!(margin >= 5 && margin <= 60)) return void vscode.window.showWarningMessage("余白は5〜60mmの間で入れてください。");
-    if (name !== original && list.some((x) => x.name === name))
-      return void vscode.window.showWarningMessage(`「${name}」という名前のプリセットはすでにあります。`);
-    if (name !== original && this.selection.formats.get(name))
-      return void vscode.window.showWarningMessage(`「${name}」は応募用フォーマットと同じ名前です。別の名前にしてください。`);
+  /**
+   * 応募先を追加・変更して保存する。問題があれば、入力欄に出す文を返す。
+   * 名前を変えたら、選んでいる応募先と既定の応募先も引き継ぐ。追加したら、その応募先を選ぶ
+   */
+  private async saveEntry(original: string | undefined, raw: unknown, makeDefault: boolean): Promise<string | undefined> {
+    const list = entries();
+    const r = (raw ?? {}) as Record<string, unknown>;
+    // 字数・行数などは、確かめの前に数にしておく（空欄は確かめで引っかかる）
+    const draft = { ...r, name: typeof r.name === "string" ? r.name.trim() : "" } as Entry;
+    const others = list.filter((e) => e.name !== original);
+    const error = validateEntry(draft, others, original);
+    if (error) return error;
+    const next = parseEntry(draft);
+    if (!next) return "入力を読み取れませんでした";
 
-    const old = original !== undefined ? list.find((x) => x.name === original) : undefined;
-    const next: Preset = {
-      name,
-      chars,
-      lines,
-      vertical: p.vertical !== false,
-      font: (p.font ?? "").trim() || "ＭＳ 明朝",
-      marginMm: margin,
-    };
-    const description = (p.description ?? "").trim();
-    if (description !== "") next.description = description;
-    const updated = old ? list.map((x) => (x.name === original ? next : x)) : [...list, next];
-    await savePresets(updated);
-    if (old && original !== name) {
-      await renameRules(original!, name);
-      await this.selection.renamePreset(original!, name);
-      if (defaultPresetName() === original) await setDefaultPresetName(name);
+    const old = original !== undefined ? list.find((e) => e.name === original) : undefined;
+    const updated = old ? list.map((e) => (e.name === original ? next : e)) : [...list, next];
+    await saveEntries(updated);
+    if (old && original !== next.name) {
+      await this.selection.renameEntry(original!, next.name);
+      if (defaultEntryName() === original) await setDefaultEntryName(next.name);
     }
-    if (!old) await this.selection.select("preset", name);
+    if (makeDefault && defaultEntryName() !== next.name) await setDefaultEntryName(next.name);
+    if (!old) await this.selection.select(next.name);
+    return undefined;
   }
 
-  /** フォルダ選択画面で、応募用フォーマットのフォルダを選ぶ */
-  private async pickFormatFolder(): Promise<void> {
-    const current = this.selection.formats.folderUri();
+  /** ファイル選択画面で、応募先の Word ファイルを選ぶ。選んだら入力欄に渡す */
+  private async pickWordFile(current?: string): Promise<void> {
     const picked = await vscode.window.showOpenDialog({
-      canSelectFolders: true,
-      canSelectFiles: false,
+      canSelectFiles: true,
+      canSelectFolders: false,
       canSelectMany: false,
-      defaultUri: current,
-      openLabel: "このフォルダを使う",
-      title: "応募用フォーマット（.docx）を置いたフォルダを選んでください",
+      defaultUri: current ? vscode.Uri.file(path.dirname(current)) : undefined,
+      filters: { "Word ファイル": ["docx"] },
+      openLabel: "この Word ファイルを使う",
+      title: "各賞が配布する応募用の Word ファイル（.docx）を選んでください",
     });
-    if (picked && picked[0]) await updateSetting("formatFolder", picked[0].fsPath);
+    if (picked && picked[0]) await this.view?.webview.postMessage({ type: "pickedWordFile", path: picked[0].fsPath });
   }
 
   /** 原稿のフォルダ名を保存する。名前だけなら「**\/名前/**」にする */
@@ -264,20 +244,24 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
     await updateSetting("targetFolders", [...new Set(globs)]);
   }
 
-  private async deletePreset(name: string): Promise<void> {
-    const list = presets();
-    if (list.length <= 1) return void vscode.window.showWarningMessage("プリセットは最低1つ必要です。");
+  /** 応募先を消す。消したら true */
+  private async deleteEntry(name: string): Promise<boolean> {
+    const list = entries();
+    if (list.length <= 1) {
+      void vscode.window.showWarningMessage("応募先は最低1つ必要です。");
+      return false;
+    }
     const answer = await vscode.window.showWarningMessage(
-      `プリセット「${name}」を削除しますか？（このプリセットの応募規定も消えます）`,
+      `応募先「${name}」を削除しますか？（書式と規定も消えます。Word ファイルは消しません）`,
       { modal: true },
       "削除"
     );
-    if (answer !== "削除") return;
-    const rest = list.filter((x) => x.name !== name);
-    await savePresets(rest);
-    await renameRules(name, undefined);
-    if (defaultPresetName() === name) await setDefaultPresetName(rest[0].name);
-    await this.selection.presetDeleted(name);
+    if (answer !== "削除") return false;
+    const rest = list.filter((e) => e.name !== name);
+    await saveEntries(rest);
+    if (defaultEntryName() === name) await setDefaultEntryName(rest[0].name);
+    await this.selection.entryDeleted(name);
+    return true;
   }
 
   private async post(): Promise<void> {
@@ -341,45 +325,43 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       let size: string;
       let warning = "";
       if (out.kind === "preset") {
-        size = `プリセット・${describePreset(out.preset)}`;
-      } else if (out.format.info) {
-        const i = out.format.info;
-        size = `応募用フォーマット・推定 ${i.chars}字×${i.lines}行・${i.vertical ? "縦書き" : "横書き"}`;
-        const notes: string[] = [];
-        if (i.placeholder === "end") notes.push("本文の目印が見つからないため、文書の末尾に追加します");
-        warning = notes.join("\n");
+        size = describePreset(out.preset);
       } else {
-        size = "応募用フォーマット";
-        warning = out.format.error ? `読み取れません（${out.format.error}）` : "読み取り中…";
+        const file = path.basename(out.format.uri.fsPath);
+        const i = out.format.info;
+        size = i ? `Word ファイル（${file}）・推定 ${i.chars}字×${i.lines}行・${i.vertical ? "縦書き" : "横書き"}` : `Word ファイル（${file}）`;
+        if (i?.placeholder === "end") warning = "本文の目印が見つからないため、文書の末尾に追加します";
+        else if (!i) warning = out.format.error ?? "読み取り中…";
       }
 
-      const formats = this.selection.formats.list();
+      const e = out.entry;
       format = {
-        presets: presets().map((p) => p.name),
-        formats: formats.map((f) => f.name),
-        selected: { kind: out.kind, name: out.name },
+        entries: entries().map((x) => x.name),
+        selected: out.name,
+        isDefault: defaultEntryName() === out.name,
+        // 編集の入力欄に入れる値
+        entry: {
+          name: e.name,
+          type: isWordFormat(e.format) ? "word" : "grid",
+          grid: isWordFormat(e.format) ? undefined : e.format,
+          wordFile: isWordFormat(e.format) ? e.format.wordFile : "",
+          rules: e.rules ?? {},
+          description: e.description ?? "",
+        },
         size,
-        description: out.kind === "preset" ? out.preset.description ?? "" : "",
+        description: e.description ?? "",
         warning,
         rules: out.rules,
         hasRules: hasRules(out.rules),
         deadline: deadlineInfo(out.rules.deadline),
-        // 規定の枚数を「この書式の頁数」で入れられるか（20字×20行の書式では選ばせない）
-        gridName: pageGrid ? `${pageGrid.chars}字×${pageGrid.lines}行` : "",
         judged,
         estimate: est,
-        folder: formatFolder() ? (formats.length > 0 ? `${formats.length}件` : "見つかりません") : "未設定",
-        folderPath: this.selection.formats.folderUri()?.fsPath ?? "",
       };
 
       const stem = doc ? path.basename(doc.uri.fsPath, path.extname(doc.uri.fsPath)) : "";
       word = {
         kind: out.kind,
-        fileName: doc
-          ? out.kind === "preset"
-            ? `${stem}_${out.preset.chars}x${out.preset.lines}.docx`
-            : `${stem}_${out.name}.docx`
-          : "",
+        fileName: doc ? outputFileName(stem, out.name) : "",
         title: doc ? this.selection.title(doc.uri.fsPath, stem) : "",
         cover: this.selection.fillCover(),
         canConvert: out.kind === "preset" || !!out.format.info,
@@ -394,15 +376,6 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       previewNote: previewNote(out),
       previewOpen: this.preview.isOpen(),
       word,
-      presetList: presets().map((p) => ({
-        name: p.name,
-        chars: p.chars,
-        lines: p.lines,
-        vertical: p.vertical !== false,
-        font: p.font ?? "ＭＳ 明朝",
-        marginMm: p.marginMm ?? 25,
-        description: p.description ?? "",
-      })),
       settings: {
         dialogue: showDialogueColor(),
         space: showFullWidthSpace(),
@@ -416,9 +389,6 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
           fullWidthSpace: color("fullWidthSpace") ?? "",
         },
         swatch: SWATCH,
-        defaultPreset: defaultPresetName(),
-        formatFolder: this.selection.formats.folderUri()?.fsPath ?? "",
-        formatCount: this.selection.formats.list().length,
         targetFolders: targetFoldersRaw().map((g) => {
           const m = /^\*\*\/([^*?/\\]+)\/\*\*$/.exec(g);
           return m ? m[1] : g;
@@ -443,19 +413,6 @@ function previewNote(out: ReturnType<Selection["current"]>): string {
   const size = `${g.chars}字×${g.lines}行・${g.vertical ? "縦書き" : "横書き"}`;
   const head = out.name === `${g.chars}字×${g.lines}行` ? size : `${out.name}（${size}）`;
   return `${head}で、ページを区切って表示します`;
-}
-
-/** 入力欄の値を規定にする（空や0以下は「なし」） */
-function clean(r: RuleSet): RuleSet {
-  const v = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : undefined);
-  const out: RuleSet = {};
-  if (v(r.minPages) !== undefined) out.minPages = v(r.minPages);
-  if (v(r.maxPages) !== undefined) out.maxPages = v(r.maxPages);
-  if (v(r.minChars) !== undefined) out.minChars = v(r.minChars);
-  if (v(r.maxChars) !== undefined) out.maxChars = v(r.maxChars);
-  if ((out.minPages !== undefined || out.maxPages !== undefined) && r.pageUnit === "format") out.pageUnit = "format";
-  if (typeof r.deadline === "string" && deadlineInfo(r.deadline)) out.deadline = r.deadline;
-  return out;
 }
 
 function nonce(): string {
@@ -525,6 +482,20 @@ function html(webview: vscode.Webview): string {
   .disabled { opacity: 0.5; pointer-events: none; }
   .hidden { display: none !important; }
   optgroup { font-style: normal; }
+  /* 応募先の入力欄：左に項目名、右に中身。中身が2行になっても右の列の頭にそろえる */
+  .fr { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); column-gap: 6px; align-items: center; margin: 6px 0; }
+  .fr > .k { min-width: 0; }
+  .fr > .v { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+  .fr > .v.nw { flex-wrap: nowrap; }
+  .fr > .v.col { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .fr > .v > input[type=number] { flex: 1 1 0; width: auto; min-width: 2.5em; }
+  .fr > .v > input[type=number].short { flex: 0 1 5em; }
+  .fr > .v > input[type=date] { flex: 1 1 8.5em; min-width: 0; }
+  .fr > .v > input[type=time] { flex: 1 1 5.5em; min-width: 0; }
+  .fr > .v > .u { flex: none; }
+  .fnote { margin: 2px 0 6px calc(4.5em + 6px); }
+  /* 見出しの中の小見出し（前の説明文と離す） */
+  .lbl { margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -538,40 +509,66 @@ function html(webview: vscode.Webview): string {
 
   <details open id="secFormat">
     <summary>応募先・書式</summary>
-    <div class="row"><select id="format"></select></div>
-    <div class="note" id="size"></div>
-    <div class="note" id="description"></div>
-    <div class="note warn hidden" id="warning" style="white-space: pre-line"></div>
-    <div class="note hidden" id="folderHint"><span id="folderHintText"></span> <a class="open" id="folderHintLink">フォルダを選ぶ…</a></div>
+    <div class="row"><select id="format"></select><a class="open" id="editEntry">編集…</a></div>
+    <div id="formatHead">
+      <div class="note" id="size"></div>
+      <div class="note" id="description"></div>
+      <div class="note warn hidden" id="warning" style="white-space: pre-line"></div>
+    </div>
 
+    <div class="edit hidden" id="entryForm">
+      <div class="fr"><span class="k">名前</span><div class="v"><input type="text" id="eName" placeholder="例：〇〇小説賞"></div></div>
+      <div class="fr"><span class="k">書式</span><div class="v col">
+        <label><input type="radio" name="eType" value="grid" id="eTypeGrid"> 字数×行数を指定</label>
+        <label><input type="radio" name="eType" value="word" id="eTypeWord"> Word ファイル</label></div></div>
+      <div id="eGrid">
+        <div class="fr"><span class="k"></span><div class="v nw"><input type="number" id="eChars" min="1"><span class="u">字 ×</span><input type="number" id="eLines" min="1"><span class="u">行</span></div></div>
+        <div class="fr"><span class="k">向き</span><div class="v"><select id="eVertical"><option value="1">縦書き</option><option value="0">横書き</option></select></div></div>
+        <div class="fr"><span class="k">フォント</span><div class="v"><select id="eFontSel" class="fontsel"></select></div></div>
+        <div class="fr hidden" id="eFontOtherRow"><span class="k"></span><div class="v"><input type="text" id="eFontOther" placeholder="フォント名を入力"></div></div>
+        <div class="note fnote">Wordで開く人のパソコンにないフォントは、別のフォントで表示されます。ＭＳ 明朝・游明朝はWindowsに標準で入っています</div>
+        <div class="fr"><span class="k">余白</span><div class="v nw"><input type="number" class="short" id="eMargin" min="5" max="60"><span class="u">mm</span></div></div>
+      </div>
+      <div id="eWord" class="hidden">
+        <div class="fr"><span class="k"></span><div class="v"><span class="note file" id="eWordFile"></span></div></div>
+        <div class="fr"><span class="k"></span><div class="v"><button class="small secondary" id="ePickWord">ファイルを選ぶ…</button></div></div>
+        <div class="note fnote">各賞が配布する応募用の Word ファイル（.docx）を選びます。字数や行数は、このファイルから読み取ります</div>
+      </div>
+
+      <div class="sub">規定</div>
+      <div class="fr"><span class="k" id="pageRowLabel">枚数</span><div class="v nw"><input type="number" id="minPages" min="0" placeholder="下限"><span class="u">〜</span><input type="number" id="maxPages" min="0" placeholder="上限"><span class="u" id="pageUnitLabel">枚</span></div></div>
+      <div class="fr" id="pageUnitRow"><span class="k"></span><div class="v col">
+        <label><input type="radio" name="pageUnit" value="genko" id="unitGenko"> 400字詰換算の枚数</label>
+        <label><input type="radio" name="pageUnit" value="format" id="unitFormat"> この書式の頁数</label></div></div>
+      <div class="fr"><span class="k">文字数</span><div class="v nw"><input type="number" id="minChars" min="0" placeholder="下限"><span class="u">〜</span><input type="number" id="maxChars" min="0" placeholder="上限"><span class="u">字</span></div></div>
+      <div class="fr"><span class="k">締切</span><div class="v"><input type="date" id="deadline"><input type="time" id="deadlineTime"></div></div>
+      <div class="note fnote">時刻は省略できます（その日いっぱいが締切になります）</div>
+      <div class="note fnote">枚数は空行込み、文字数はスペースを含めない数で比べます。空欄は「なし」です</div>
+
+      <div class="sub">その他</div>
+      <div class="fr"><span class="k">説明</span><div class="v"><input type="text" id="eDesc" placeholder="（省略可）選んだときに出します"></div></div>
+      <div class="fr"><span class="k"></span><div class="v"><label><input type="checkbox" id="eDefault"> 新しいフォルダで最初に選ぶ</label></div></div>
+      <div class="note warn hidden" id="eError"></div>
+      <div class="row"><button class="small" id="eSave">保存</button><button class="small secondary" id="eCancel">やめる</button><span style="flex:1"></span><a class="open" id="eDelete">この応募先を削除</a></div>
+    </div>
+
+    <div id="formatView">
     <div class="sub">応募規定</div>
     <div class="note" id="noRules">なし</div>
     <div class="rule" id="rulePages"></div>
     <div class="rule" id="ruleChars"></div>
     <div class="note hidden" id="rulesNote">※ 数え方は賞によって異なるため目安です</div>
     <div class="rule" id="ruleDeadline"></div>
-    <a class="open" id="editRules">規定を編集…</a>
-    <div class="edit hidden" id="ruleEditor">
-      <div class="row"><span class="k" id="pageRowLabel">枚数</span><input type="number" id="minPages" min="0" placeholder="下限"> 〜 <input type="number" id="maxPages" min="0" placeholder="上限"> <span id="pageUnitLabel">枚</span></div>
-      <div class="row" id="pageUnitRow" style="margin-left:3.5em">
-        <label><input type="radio" name="pageUnit" value="genko" id="unitGenko"> 400字詰換算の枚数</label>
-        <label><input type="radio" name="pageUnit" value="format" id="unitFormat"> <span id="unitFormatLabel">この書式の頁数</span></label>
-      </div>
-      <div class="row"><span class="k">文字数</span><input type="number" id="minChars" min="0" placeholder="下限"> 〜 <input type="number" id="maxChars" min="0" placeholder="上限"> 字</div>
-      <div class="row"><span class="k">締切</span><input type="date" id="deadline"><input type="time" id="deadlineTime"></div>
-      <div class="note" style="margin-left:3.5em">時刻は省略できます（その日いっぱいが締切になります）</div>
-      <div class="note">枚数は空行込み、文字数はスペースを含めない数で比べます。空欄は「なし」です</div>
-      <div class="row"><button class="small" id="saveRules">保存</button><button class="small secondary" id="cancelRules">やめる</button></div>
-    </div>
 
     <div class="sub">この書式での試算</div>
     <div id="estBody" class="note">原稿を開くと表示します</div>
+    </div>
   </details>
 
   <details open id="secPreview">
     <summary>プレビュー</summary>
     <div class="note" id="previewNote"></div>
-    <button class="secondary" id="openPreview">プレビューを開く</button>
+    <button id="openPreview">プレビューを開く</button>
   </details>
 
   <details open id="secWord">
@@ -588,7 +585,16 @@ function html(webview: vscode.Webview): string {
   <details id="secSettings">
     <summary>設定</summary>
 
-    <div class="sub">表示</div>
+    <div class="sub">原稿のフォルダ名</div>
+    <div id="targetList"></div>
+    <a class="open" id="addTarget">＋ 追加</a>
+    <div class="note">この名前のフォルダの中の .txt が対象になります</div>
+
+    <div class="sub">エディタ</div>
+    <div class="row"><label><input type="checkbox" id="space"> 全角スペースの表示</label></div>
+    <div class="colors" id="spaceColors">
+      <div class="crow"><span>枠の色</span><input type="color" data-color="fullWidthSpace"><a class="open" data-reset="fullWidthSpace">既定に戻す</a></div>
+    </div>
     <div class="row"><label><input type="checkbox" id="dialogue"> セリフの色分け</label></div>
     <div class="colors" id="dialogueColors">
       <div class="crow"><span>「」</span><input type="color" data-color="kagikakko"><a class="open" data-reset="kagikakko">既定に戻す</a></div>
@@ -596,53 +602,22 @@ function html(webview: vscode.Webview): string {
       <div class="crow"><span>〈〉</span><input type="color" data-color="yamakakko"><a class="open" data-reset="yamakakko">既定に戻す</a></div>
       <div class="crow"><span>ルビの記法</span><input type="color" data-color="rubyNotation"><a class="open" data-reset="rubyNotation">既定に戻す</a></div>
     </div>
-    <div class="row"><label><input type="checkbox" id="space"> 全角スペースの表示</label></div>
-    <div class="colors" id="spaceColors">
-      <div class="crow"><span>枠の色</span><input type="color" data-color="fullWidthSpace"><a class="open" data-reset="fullWidthSpace">既定に戻す</a></div>
-    </div>
-    <div class="note">プレビューのフォント</div>
-    <div class="row"><select id="previewFontSel" class="fontsel"></select></div>
-    <div class="row hidden" id="previewFontOtherRow"><input type="text" id="previewFontOther" placeholder="フォント名を入力"></div>
-
-    <div class="sub">数え方</div>
-    <div class="row"><label><input type="checkbox" id="genkoKinsoku"> 400字詰換算でも禁則処理をする</label></div>
-    <div class="note">オンにすると、行頭の句読点を前の行にぶら下げるなど、原稿用紙の書き方に近い数え方になります。オフのときは禁則処理をせず、20字ごとに機械的に折り返して数えます。選んでいる書式での頁数は、Word と同じく常に禁則処理をして数えます</div>
-
-    <div class="sub">入力</div>
     <div class="row"><label><input type="checkbox" id="txtSuggestOff"> .txt で単語の補完を出さない</label></div>
     <div class="note">原稿以外の .txt にも効きます</div>
-
-    <div class="sub">原稿作法チェック</div>
+    <div class="note lbl">原稿作法チェック</div>
     <div id="checkList"></div>
     <div class="note">引っかかった箇所に波線を引き、「問題」パネルにも出します。直し方が決まっているものは、電球（Ctrl+.）から直せます</div>
 
-    <div class="sub">プリセット</div>
-    <div id="presetList"></div>
-    <a class="open" id="addPreset">＋ プリセットを追加…</a>
-    <div class="edit hidden" id="presetForm">
-      <div class="row"><span class="k">名前</span><input type="text" id="pName"></div>
-      <div class="row"><span class="k">書式</span><input type="number" id="pChars" min="1"> 字 × <input type="number" id="pLines" min="1"> 行</div>
-      <div class="row"><span class="k">向き</span><select id="pVertical"><option value="1">縦書き</option><option value="0">横書き</option></select></div>
-      <div class="row"><span class="k">フォント</span><select id="pFontSel" class="fontsel"></select></div>
-      <div class="row hidden" id="pFontOtherRow"><span class="k"></span><input type="text" id="pFontOther" placeholder="フォント名を入力"></div>
-      <div class="note">Wordで開く人のパソコンにないフォントは、別のフォントで表示されます。ＭＳ 明朝・游明朝はWindowsに標準で入っています</div>
-      <div class="row"><span class="k">余白</span><input type="number" id="pMargin" min="5" max="60"> mm</div>
-      <div class="row"><span class="k">説明</span><input type="text" id="pDesc" placeholder="（省略可）書式を選んだときに出します"></div>
-      <div class="row"><button class="small" id="pSave">保存</button><button class="small secondary" id="pCancel">やめる</button></div>
-    </div>
-    <div class="note">「既定」は、新しい小説のフォルダを開いたときに最初に選ばれるプリセットです</div>
-
-    <div class="sub">応募用フォーマットのフォルダ</div>
-    <div class="note file" id="folderPath"></div>
-    <div class="row"><button class="small secondary" id="pickFolder">フォルダを選ぶ…</button><span class="note" id="folderCount"></span></div>
-
-    <div class="sub">原稿のフォルダ名</div>
-    <div id="targetList"></div>
-    <a class="open" id="addTarget">＋ 追加</a>
-    <div class="note">この名前のフォルダの中の .txt が対象になります</div>
-
-    <div class="sub">「今日」の区切り時刻</div>
+    <div class="sub">数え方・今日の進捗</div>
+    <div class="row"><label><input type="checkbox" id="genkoKinsoku"> 400字詰換算でも禁則処理をする</label></div>
+    <div class="note">オンにすると、行頭の句読点を前の行にぶら下げるなど、原稿用紙の書き方に近い数え方になります。オフのときは禁則処理をせず、20字ごとに機械的に折り返して数えます。選んでいる書式での頁数は、Word と同じく常に禁則処理をして数えます</div>
+    <div class="note lbl">「今日」の区切り時刻</div>
     <div class="row"><input type="time" id="boundary"><span class="note">この時刻で日付が変わります</span></div>
+
+    <div class="sub">プレビュー</div>
+    <div class="note">フォント</div>
+    <div class="row"><select id="previewFontSel" class="fontsel"></select></div>
+    <div class="row hidden" id="previewFontOtherRow"><input type="text" id="previewFontOther" placeholder="フォント名を入力"></div>
 
     <div class="sub">Word出力</div>
     <div class="note">ルビの揃え方</div>
@@ -671,56 +646,10 @@ function html(webview: vscode.Webview): string {
   $("genkoKinsoku").addEventListener("change", (e) => send({ type: "toggle", key: "genkoKinsoku", value: e.target.checked }));
   $("txtSuggestOff").addEventListener("change", (e) => send({ type: "txtSuggestOff", value: e.target.checked }));
   $("reset").addEventListener("click", () => send({ type: "reset" }));
-  $("format").addEventListener("change", (e) => {
-    const v = e.target.value, i = v.indexOf(":");
-    closeEditor();
-    send({ type: "select", kind: v.slice(0, i), name: v.slice(i + 1) });
-  });
-
-  // 応募規定の編集
-  const ruleKeys = ["minPages", "maxPages", "minChars", "maxChars"];
-  function closeEditor() { $("ruleEditor").classList.add("hidden"); $("editRules").classList.remove("hidden"); }
-  $("editRules").addEventListener("click", () => {
-    const r = (current && current.format && current.format.rules) || {};
-    for (const k of ruleKeys) $(k).value = r[k] === undefined ? "" : r[k];
-    const dl = (r.deadline || "").split("T");
-    $("deadline").value = dl[0] || "";
-    $("deadlineTime").value = dl[1] || "";
-    // 頁数で入れられるのは、20字×20行以外の書式のとき。既定は400字詰換算の枚数
-    const gridName = current.format.gridName;
-    $("pageUnitRow").classList.toggle("hidden", !gridName);
-    $("unitFormatLabel").textContent = "この書式（" + gridName + "）の頁数";
-    const unit = gridName && r.pageUnit === "format" ? "format" : "genko";
-    $("unitFormat").checked = unit === "format";
-    $("unitGenko").checked = unit !== "format";
-    syncUnitLabel();
-    $("ruleEditor").classList.remove("hidden");
-    $("editRules").classList.add("hidden");
-    $("minPages").focus();
-  });
-  $("cancelRules").addEventListener("click", closeEditor);
-  function syncUnitLabel() {
-    const pages = $("unitFormat").checked && current.format.gridName;
-    $("pageUnitLabel").textContent = pages ? "頁" : "枚";
-    $("pageRowLabel").textContent = pages ? "頁数" : "枚数";
-  }
-  $("unitFormat").addEventListener("change", syncUnitLabel);
-  $("unitGenko").addEventListener("change", syncUnitLabel);
-  $("saveRules").addEventListener("click", () => {
-    const rules = {};
-    for (const k of ruleKeys) { const v = $(k).value.trim(); if (v !== "") rules[k] = Number(v); }
-    if ($("deadline").value) rules.deadline = $("deadline").value + ($("deadlineTime").value ? "T" + $("deadlineTime").value : "");
-    if ($("unitFormat").checked && current.format.gridName) rules.pageUnit = "format";
-    closeEditor();
-    send({ type: "rules", rules });
-  });
-
   // 設定の欄（開閉を覚えておく）
   const saved = vscode.getState() || {};
   if (saved.settingsOpen) $("secSettings").open = true;
   $("secSettings").addEventListener("toggle", () => vscode.setState({ ...(vscode.getState() || {}), settingsOpen: $("secSettings").open }));
-  $("pickFolder").addEventListener("click", () => send({ type: "pickFormatFolder" }));
-  $("folderHintLink").addEventListener("click", () => send({ type: "pickFormatFolder" }));
 
   // 色
   const isDark = () => document.body.classList.contains("vscode-dark") || document.body.classList.contains("vscode-high-contrast");
@@ -781,43 +710,104 @@ function html(webview: vscode.Webview): string {
   }
   const WORD_FONTS = [["ＭＳ 明朝", "ＭＳ 明朝"], ["游明朝", "游明朝"], ["BIZ UD明朝 Medium", "BIZ UD明朝"], ["ＭＳ ゴシック", "ＭＳ ゴシック"], ["游ゴシック", "游ゴシック"], ["BIZ UDゴシック", "BIZ UDゴシック"]];
   const PREVIEW_FONTS = [["", "明朝体（既定）"], ["游明朝", "游明朝"], ["ＭＳ 明朝", "ＭＳ 明朝"], ["BIZ UD明朝 Medium", "BIZ UD明朝"], ["ヒラギノ明朝 ProN", "ヒラギノ明朝"], ["游ゴシック", "游ゴシック"]];
-  const presetFont = fontPicker("pFontSel", "pFontOtherRow", "pFontOther", WORD_FONTS, null);
+  const entryFont = fontPicker("eFontSel", "eFontOtherRow", "eFontOther", WORD_FONTS, null);
   const previewFont = fontPicker("previewFontSel", "previewFontOtherRow", "previewFontOther", PREVIEW_FONTS,
     (v) => send({ type: "setPreviewFont", value: v }));
 
-  // プリセットの編集
-  let editing = undefined; // 編集中のプリセット名（追加のときは null）
-  function openForm(p) {
-    editing = p ? p.name : null;
-    $("pName").value = p ? p.name : "";
-    $("pChars").value = p ? p.chars : 40;
-    $("pLines").value = p ? p.lines : 30;
-    $("pVertical").value = !p || p.vertical ? "1" : "0";
-    presetFont.set(p ? p.font : "ＭＳ 明朝");
-    $("pMargin").value = p ? p.marginMm : 25;
-    $("pDesc").value = (p && p.description) || "";
-    $("presetForm").classList.remove("hidden");
-    $("addPreset").classList.add("hidden");
-    $("pName").focus();
+  // 応募先の追加・編集（コンボの「＋ 応募先を追加…」と「編集…」から開く）
+  const ADD = "\u0000add";
+  const ruleKeys = ["minPages", "maxPages", "minChars", "maxChars"];
+  let editing = undefined; // 編集中の応募先の名前（追加のときは null、閉じているときは undefined）
+  let wordFile = "";
+  function syncUnit() {
+    // 20字×20行の書式は400字詰換算と同じなので、頁数では入れさせない
+    const genkoGrid = !$("eTypeWord").checked && Number($("eChars").value) === 20 && Number($("eLines").value) === 20;
+    $("pageUnitRow").classList.toggle("hidden", genkoGrid);
+    if (genkoGrid) $("unitGenko").checked = true;
+    const pages = $("unitFormat").checked;
+    $("pageUnitLabel").textContent = pages ? "頁" : "枚";
+    $("pageRowLabel").textContent = pages ? "頁数" : "枚数";
   }
-  function closeForm() { editing = undefined; $("presetForm").classList.add("hidden"); $("addPreset").classList.remove("hidden"); }
-  $("addPreset").addEventListener("click", () => openForm(null));
-  $("pCancel").addEventListener("click", closeForm);
-  $("pSave").addEventListener("click", () => {
-    send({ type: "savePreset", original: editing === null ? undefined : editing, preset: {
-      name: $("pName").value, chars: Number($("pChars").value), lines: Number($("pLines").value),
-      vertical: $("pVertical").value === "1", font: presetFont.get(), marginMm: Number($("pMargin").value),
-      description: $("pDesc").value } });
-    closeForm();
+  function showType() {
+    const word = $("eTypeWord").checked;
+    $("eGrid").classList.toggle("hidden", word);
+    $("eWord").classList.toggle("hidden", !word);
+    $("eWordFile").textContent = wordFile || "（まだ選んでいません）";
+    syncUnit();
+  }
+  function openEntryForm(e, isDefault) {
+    editing = e ? e.name : null;
+    const g = (e && e.grid) || { chars: 40, lines: 30, vertical: true, font: "ＭＳ 明朝", marginMm: 25 };
+    $("eName").value = e ? e.name : "";
+    $("eTypeWord").checked = !!e && e.type === "word";
+    $("eTypeGrid").checked = !$("eTypeWord").checked;
+    $("eChars").value = g.chars;
+    $("eLines").value = g.lines;
+    $("eVertical").value = g.vertical === false ? "0" : "1";
+    entryFont.set(g.font || "ＭＳ 明朝");
+    $("eMargin").value = g.marginMm === undefined ? 25 : g.marginMm;
+    wordFile = (e && e.wordFile) || "";
+    const r = (e && e.rules) || {};
+    for (const k of ruleKeys) $(k).value = r[k] === undefined ? "" : r[k];
+    const dl = (r.deadline || "").split("T");
+    $("deadline").value = dl[0] || "";
+    $("deadlineTime").value = dl[1] || "";
+    $("unitFormat").checked = r.pageUnit === "format";
+    $("unitGenko").checked = r.pageUnit !== "format";
+    $("eDesc").value = (e && e.description) || "";
+    // 既定はいつも1つあるので、既定の応募先ではチェックを外せない（ほかの応募先でチェックすると変わる）
+    $("eDefault").checked = !!isDefault;
+    $("eDefault").disabled = !!isDefault;
+    $("eDelete").classList.toggle("hidden", !e);
+    $("eError").classList.add("hidden");
+    showType();
+    setEditing(true);
+    $("eName").focus();
+  }
+  // 入力欄を開いている間は、保存前の規定や試算を隠し、応募先も切り替えられないようにする
+  function setEditing(on) {
+    $("entryForm").classList.toggle("hidden", !on);
+    $("editEntry").classList.toggle("hidden", on);
+    $("formatHead").classList.toggle("hidden", on);
+    $("formatView").classList.toggle("hidden", on);
+    $("format").disabled = on;
+  }
+  function closeEntryForm() {
+    editing = undefined;
+    setEditing(false);
+  }
+  $("format").addEventListener("change", (e) => {
+    const v = e.target.value;
+    if (v === ADD) {
+      e.target.value = current.format.selected;
+      openEntryForm(null, false);
+      return;
+    }
+    closeEntryForm();
+    send({ type: "select", name: v });
   });
-  $("presetList").addEventListener("click", (e) => {
-    const a = e.target.closest("a[data-act]");
-    if (!a) return;
-    const p = (current.presetList || []).find((x) => x.name === a.dataset.name);
-    if (a.dataset.act === "edit" && p) openForm(p);
-    if (a.dataset.act === "delete") send({ type: "deletePreset", name: a.dataset.name });
-    if (a.dataset.act === "default") send({ type: "setDefaultPreset", name: a.dataset.name });
+  $("editEntry").addEventListener("click", () => openEntryForm(current.format.entry, current.format.isDefault));
+  $("eTypeGrid").addEventListener("change", showType);
+  $("eTypeWord").addEventListener("change", showType);
+  $("eChars").addEventListener("input", syncUnit);
+  $("eLines").addEventListener("input", syncUnit);
+  $("unitFormat").addEventListener("change", syncUnit);
+  $("unitGenko").addEventListener("change", syncUnit);
+  $("ePickWord").addEventListener("click", () => send({ type: "pickWordFile", current: wordFile || undefined }));
+  $("eCancel").addEventListener("click", closeEntryForm);
+  $("eDelete").addEventListener("click", () => { if (editing) send({ type: "deleteEntry", name: editing }); });
+  $("eSave").addEventListener("click", () => {
+    const rules = {};
+    for (const k of ruleKeys) { const v = $(k).value.trim(); if (v !== "") rules[k] = Number(v); }
+    if ($("deadline").value) rules.deadline = $("deadline").value + ($("deadlineTime").value ? "T" + $("deadlineTime").value : "");
+    if ($("unitFormat").checked && !$("pageUnitRow").classList.contains("hidden")) rules.pageUnit = "format";
+    const format = $("eTypeWord").checked
+      ? { wordFile }
+      : { chars: Number($("eChars").value), lines: Number($("eLines").value), vertical: $("eVertical").value === "1", font: entryFont.get(), marginMm: Number($("eMargin").value) };
+    send({ type: "saveEntry", original: editing === null ? undefined : editing,
+      entry: { name: $("eName").value, format, rules, description: $("eDesc").value }, makeDefault: $("eDefault").checked });
   });
+
   $("openPreview").addEventListener("click", () => send({ type: "openPreview" }));
   $("title").addEventListener("change", (e) => send({ type: "title", value: e.target.value }));
   $("cover").addEventListener("change", (e) => send({ type: "cover", value: e.target.checked }));
@@ -851,12 +841,10 @@ function html(webview: vscode.Webview): string {
     $("secFormat").classList.toggle("disabled", !f);
     if (f) {
       const sel = $("format");
-      const opt = (kind, n) => '<option value="' + kind + ":" + esc(n) + '">' + esc(n) + "</option>";
-      let opts = '<optgroup label="プリセット">' + f.presets.map((n) => opt("preset", n)).join("") + "</optgroup>";
-      if (f.formats.length > 0)
-        opts += '<optgroup label="応募用フォーマット">' + f.formats.map((n) => opt("format", n)).join("") + "</optgroup>";
+      const opts = f.entries.map((n) => '<option value="' + esc(n) + '">' + esc(n) + "</option>").join("") +
+        '<option value="' + ADD + '">＋ 応募先を追加…</option>';
       if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }
-      sel.value = f.selected.kind + ":" + f.selected.name;
+      sel.value = f.selected;
       $("size").textContent = f.size;
       $("description").textContent = f.description;
       $("description").classList.toggle("hidden", !f.description);
@@ -886,10 +874,6 @@ function html(webview: vscode.Webview): string {
           '<div>文字の大きさ 約' + esc(e.fontPt) + 'pt' + (e.small ? '（かなり小さくなります）' : '') + '</div>'
         : "原稿を開くと表示します";
 
-      // 応募用フォーマットが使えないときだけ、プルダウンの下に案内を出す
-      const hint = f.folder === "未設定" ? "応募用フォーマットのフォルダが未設定です" : f.folder === "見つかりません" ? "応募用フォーマットのフォルダに .docx が見つかりません" : "";
-      $("folderHintText").textContent = hint;
-      $("folderHint").classList.toggle("hidden", !hint);
     }
 
     // 設定
@@ -909,16 +893,6 @@ function html(webview: vscode.Webview): string {
       const reset = document.querySelector('a[data-reset="' + k + '"]');
       reset.classList.toggle("hidden", !custom);
     });
-    const defName = st.defaultPreset;
-    $("presetList").innerHTML = (s.presetList || []).map((p) =>
-      '<div class="plist"><span class="n" title="' + esc(p.chars + "字×" + p.lines + "行・" + (p.vertical ? "縦書き" : "横書き") + "・" + p.font + "・余白" + p.marginMm + "mm") + '">' + esc(p.name) +
-      (p.name === defName ? ' <span class="note">（既定）</span>' : '') + '</span>' +
-      '<span class="a"><a class="open" data-act="edit" data-name="' + esc(p.name) + '">編集</a>　<a class="open" data-act="delete" data-name="' + esc(p.name) + '">削除</a>' +
-      (p.name === defName ? '' : '　<a class="open" data-act="default" data-name="' + esc(p.name) + '">既定にする</a>') + '</span></div>'
-    ).join("");
-    $("folderPath").textContent = st.formatFolder || "未設定";
-    $("folderCount").textContent = st.formatFolder ? (st.formatCount > 0 ? "（" + st.formatCount + "件）" : "（.docx が見つかりません）") : "";
-    $("folderCount").classList.toggle("warn", !!st.formatFolder && st.formatCount === 0);
     const tl = $("targetList");
     if (!tl.contains(document.activeElement)) {
       tl.innerHTML = st.targetFolders.map((t, i) =>
@@ -950,7 +924,20 @@ function html(webview: vscode.Webview): string {
     }
   }
 
-  window.addEventListener("message", (e) => { if (e.data.type === "state") render(e.data.state); });
+  window.addEventListener("message", (e) => {
+    const m = e.data;
+    if (m.type === "state") render(m.state);
+    else if (m.type === "entrySaved") {
+      if (m.ok) closeEntryForm();
+      else { $("eError").textContent = m.error; $("eError").classList.remove("hidden"); }
+    } else if (m.type === "entryDeleted") closeEntryForm();
+    else if (m.type === "pickedWordFile") {
+      wordFile = m.path;
+      $("eWordFile").textContent = wordFile;
+      // 名前が空なら、ファイル名を名前の候補にする
+      if (!$("eName").value.trim()) $("eName").value = wordFile.replace(/^.*[\\\\/]/, "").replace(/\\.docx$/i, "");
+    }
+  });
   send({ type: "ready" });
 </script>
 </body>
