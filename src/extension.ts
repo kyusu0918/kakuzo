@@ -1,4 +1,4 @@
-// kakuzo（書くぞ）— 新人賞・公募のための原稿ツール
+// kakuzo（書く造）— 新人賞・公募のための原稿ツール
 import * as vscode from "vscode";
 import { entries, showDialogueColor, showFullWidthSpace, updateSetting } from "./config";
 import { isWordFormat } from "./core/entries";

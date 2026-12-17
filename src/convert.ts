@@ -87,7 +87,7 @@ export async function convertDocument(doc: vscode.TextDocument, output: Output, 
     if (output.format.loading) {
       void vscode.window.showInformationMessage(`応募先「${output.name}」の Word ファイルを読み取り中です。少し待ってから、もう一度出力してください。`);
     } else {
-      void vscode.window.showErrorMessage(`応募先「${output.name}」の Word ファイルを使えません。${output.format.error ?? ""}`);
+      void vscode.window.showErrorMessage(`応募先「${output.name}」の Word ファイルを使えません。${output.format.error ? `${output.format.error}。` : ""}`);
     }
     return;
   }

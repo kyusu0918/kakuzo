@@ -1,6 +1,6 @@
 {
   "name": "kakuzo",
-  "displayName": "kakuzo（書くぞ）— 新人賞・公募のための原稿ツール",
+  "displayName": "kakuzo（書く造）— 新人賞・公募のための原稿ツール",
   "description": "小説の新人賞・公募に応募する人のための執筆支援：原稿用紙換算の枚数・今日の進捗・セリフの色分け・応募先の書式（何文字×何行、各賞の応募用フォーマット）でのプレビューとWord出力",
   "version": "0.3.0",
   "publisher": "kyusu0918",
@@ -50,7 +50,7 @@
       },
       {
         "command": "kakuzo.convertToWordPick",
-        "title": "原稿をWordに変換（書式を選ぶ）",
+        "title": "原稿をWordに変換（応募先を選ぶ）",
         "category": "kakuzo"
       },
       {
@@ -101,7 +101,7 @@
       ]
     },
     "configuration": {
-      "title": "kakuzo（書くぞ）",
+      "title": "kakuzo（書く造）",
       "properties": {
         "kakuzo.targetFolders": {
           "type": "array",
@@ -346,7 +346,7 @@
       "activitybar": [
         {
           "id": "kakuzo",
-          "title": "kakuzo（書くぞ）",
+          "title": "kakuzo（書く造）",
           "icon": "resources/kakuzo.svg"
         }
       ]
@@ -356,7 +356,7 @@
         {
           "type": "webview",
           "id": "kakuzo.panel",
-          "name": "kakuzo（書くぞ）"
+          "name": "kakuzo（書く造）"
         }
       ]
     }

@@ -203,7 +203,7 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
     const error = validateEntry(draft, others, original);
     if (error) return error;
     const next = parseEntry(draft);
-    if (!next) return "入力を読み取れませんでした";
+    if (!next) return "入力を読み取れませんでした。";
 
     const old = original !== undefined ? list.find((e) => e.name === original) : undefined;
     const updated = old ? list.map((e) => (e.name === original ? next : e)) : [...list, next];
@@ -330,8 +330,8 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
         const file = path.basename(out.format.uri.fsPath);
         const i = out.format.info;
         size = i ? `Word ファイル（${file}）・推定 ${i.chars}字×${i.lines}行・${i.vertical ? "縦書き" : "横書き"}` : `Word ファイル（${file}）`;
-        if (i?.placeholder === "end") warning = "本文の目印が見つからないため、文書の末尾に追加します";
-        else if (!i) warning = out.format.error ?? "読み取り中…";
+        if (i?.placeholder === "end") warning = "本文の目印が見つからないため、文書の末尾に追加します。";
+        else if (!i) warning = out.format.error ? `${out.format.error}。` : "読み取り中…";
       }
 
       const e = out.entry;
@@ -409,10 +409,10 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
 /** プレビューの欄の説明（例：「40字×30行・縦書きで、ページを区切って表示します」） */
 function previewNote(out: ReturnType<Selection["current"]>): string {
   const g = out ? gridOf(out) : undefined;
-  if (!out || !g) return "書式を読み取れないため、表示できません";
+  if (!out || !g) return "書式を読み取れないため、表示できません。";
   const size = `${g.chars}字×${g.lines}行・${g.vertical ? "縦書き" : "横書き"}`;
   const head = out.name === `${g.chars}字×${g.lines}行` ? size : `${out.name}（${size}）`;
-  return `${head}で、ページを区切って表示します`;
+  return `${head}で、ページを区切って表示します。`;
 }
 
 function nonce(): string {
@@ -499,7 +499,7 @@ function html(webview: vscode.Webview): string {
 </style>
 </head>
 <body>
-  <div id="target" class="target none">原稿を開いてください</div>
+  <div id="target" class="target none">原稿を開いてください。</div>
 
   <details open id="secToday">
     <summary>今日の進捗</summary>
@@ -526,13 +526,13 @@ function html(webview: vscode.Webview): string {
         <div class="fr"><span class="k">向き</span><div class="v"><select id="eVertical"><option value="1">縦書き</option><option value="0">横書き</option></select></div></div>
         <div class="fr"><span class="k">フォント</span><div class="v"><select id="eFontSel" class="fontsel"></select></div></div>
         <div class="fr hidden" id="eFontOtherRow"><span class="k"></span><div class="v"><input type="text" id="eFontOther" placeholder="フォント名を入力"></div></div>
-        <div class="note fnote">Wordで開く人のパソコンにないフォントは、別のフォントで表示されます。ＭＳ 明朝・游明朝はWindowsに標準で入っています</div>
+        <div class="note fnote">Wordで開く人のパソコンにないフォントは、別のフォントで表示されます。ＭＳ 明朝・游明朝はWindowsに標準で入っています。</div>
         <div class="fr"><span class="k">余白</span><div class="v nw"><input type="number" class="short" id="eMargin" min="5" max="60"><span class="u">mm</span></div></div>
       </div>
       <div id="eWord" class="hidden">
         <div class="fr"><span class="k"></span><div class="v"><span class="note file" id="eWordFile"></span></div></div>
         <div class="fr"><span class="k"></span><div class="v"><button class="small secondary" id="ePickWord">ファイルを選ぶ…</button></div></div>
-        <div class="note fnote">各賞が配布する応募用の Word ファイル（.docx）を選びます。字数や行数は、このファイルから読み取ります</div>
+        <div class="note fnote">各賞が配布する応募用の Word ファイル（.docx）を選びます。字数や行数は、このファイルから読み取ります。</div>
       </div>
 
       <div class="sub">規定</div>
@@ -542,8 +542,8 @@ function html(webview: vscode.Webview): string {
         <label><input type="radio" name="pageUnit" value="format" id="unitFormat"> この書式の頁数</label></div></div>
       <div class="fr"><span class="k">文字数</span><div class="v nw"><input type="number" id="minChars" min="0" placeholder="下限"><span class="u">〜</span><input type="number" id="maxChars" min="0" placeholder="上限"><span class="u">字</span></div></div>
       <div class="fr"><span class="k">締切</span><div class="v"><input type="date" id="deadline"><input type="time" id="deadlineTime"></div></div>
-      <div class="note fnote">時刻は省略できます（その日いっぱいが締切になります）</div>
-      <div class="note fnote">枚数は空行込み、文字数はスペースを含めない数で比べます。空欄は「なし」です</div>
+      <div class="note fnote">時刻は省略できます。省略すると、その日いっぱいが締切になります。</div>
+      <div class="note fnote">枚数は空行込み、文字数はスペースを含めない数で比べます。空欄は「なし」です。</div>
 
       <div class="sub">その他</div>
       <div class="fr"><span class="k">説明</span><div class="v"><input type="text" id="eDesc" placeholder="（省略可）選んだときに出します"></div></div>
@@ -557,11 +557,11 @@ function html(webview: vscode.Webview): string {
     <div class="note" id="noRules">なし</div>
     <div class="rule" id="rulePages"></div>
     <div class="rule" id="ruleChars"></div>
-    <div class="note hidden" id="rulesNote">※ 数え方は賞によって異なるため目安です</div>
+    <div class="note hidden" id="rulesNote">※ 数え方は賞によって異なるため目安です。</div>
     <div class="rule" id="ruleDeadline"></div>
 
     <div class="sub">この書式での試算</div>
-    <div id="estBody" class="note">原稿を開くと表示します</div>
+    <div id="estBody" class="note">原稿を開くと表示します。</div>
     </div>
   </details>
 
@@ -577,7 +577,7 @@ function html(webview: vscode.Webview): string {
     <div id="formatFields" class="hidden">
       <div class="row"><span class="k">作品名</span><input type="text" id="title"></div>
       <div class="row"><label><input type="checkbox" id="cover"> 表紙に作品名と枚数を入れる</label></div>
-      <div class="note">本名・住所などの個人情報は入れません。出力後にWordで記入してください</div>
+      <div class="note">本名・住所などの個人情報は入れません。出力後にWordで記入してください。</div>
     </div>
     <button id="convert">Wordに出力</button>
   </details>
@@ -588,7 +588,7 @@ function html(webview: vscode.Webview): string {
     <div class="sub">原稿のフォルダ名</div>
     <div id="targetList"></div>
     <a class="open" id="addTarget">＋ 追加</a>
-    <div class="note">この名前のフォルダの中の .txt が対象になります</div>
+    <div class="note">この名前のフォルダの中の .txt が対象になります。</div>
 
     <div class="sub">エディタ</div>
     <div class="row"><label><input type="checkbox" id="space"> 全角スペースの表示</label></div>
@@ -603,16 +603,16 @@ function html(webview: vscode.Webview): string {
       <div class="crow"><span>ルビの記法</span><input type="color" data-color="rubyNotation"><a class="open" data-reset="rubyNotation">既定に戻す</a></div>
     </div>
     <div class="row"><label><input type="checkbox" id="txtSuggestOff"> .txt で単語の補完を出さない</label></div>
-    <div class="note">原稿以外の .txt にも効きます</div>
+    <div class="note">原稿以外の .txt にも効きます。</div>
     <div class="note lbl">原稿作法チェック</div>
     <div id="checkList"></div>
-    <div class="note">引っかかった箇所に波線を引き、「問題」パネルにも出します。直し方が決まっているものは、電球（Ctrl+.）から直せます</div>
+    <div class="note">引っかかった箇所に波線を引き、「問題」パネルにも表示します。直し方が決まっているものは、電球（Ctrl+.）から直せます。</div>
 
     <div class="sub">数え方・今日の進捗</div>
     <div class="row"><label><input type="checkbox" id="genkoKinsoku"> 400字詰換算でも禁則処理をする</label></div>
-    <div class="note">オンにすると、行頭の句読点を前の行にぶら下げるなど、原稿用紙の書き方に近い数え方になります。オフのときは禁則処理をせず、20字ごとに機械的に折り返して数えます。選んでいる書式での頁数は、Word と同じく常に禁則処理をして数えます</div>
+    <div class="note">オンにすると、行頭の句読点を前の行にぶら下げるなど、原稿用紙の書き方に近い数え方になります。オフのときは禁則処理をせず、20字ごとに機械的に折り返して数えます。選んでいる書式での頁数は、Word と同じく常に禁則処理をして数えます。</div>
     <div class="note lbl">「今日」の区切り時刻</div>
-    <div class="row"><input type="time" id="boundary"><span class="note">この時刻で日付が変わります</span></div>
+    <div class="row"><input type="time" id="boundary"><span class="note">この時刻で日付が変わります。</span></div>
 
     <div class="sub">プレビュー</div>
     <div class="note">フォント</div>
@@ -826,7 +826,7 @@ function html(webview: vscode.Webview): string {
     current = s;
     const t = $("target");
     if (s.target) { t.textContent = "対象：" + s.target.name; t.classList.remove("none"); }
-    else { t.textContent = "原稿フォルダの .txt をエディタで開いてください"; t.classList.add("none"); }
+    else { t.textContent = "原稿フォルダの .txt をエディタで開いてください。"; t.classList.add("none"); }
 
     // 表示
 
@@ -861,7 +861,7 @@ function html(webview: vscode.Webview): string {
             (j.chars.withSpacesWarning ? '<div class="msg">' + esc(j.chars.withSpacesWarning) + '</div>' : ''))
         : "";
       const hasCount = ruleKeys.some((k) => f.rules[k] !== undefined);
-      if (hasCount && !j) $("rulePages").innerHTML = '<div class="note">原稿を開くと判定します</div>';
+      if (hasCount && !j) $("rulePages").innerHTML = '<div class="note">原稿を開くと判定します。</div>';
       const d = f.deadline;
       $("ruleDeadline").innerHTML = d
         ? '<div class="' + (d.status === "ok" ? "ok" : d.status) + '"><div>締切　' + esc(d.dateText) + '</div><div class="msg">' + esc(d.message) + '</div></div>'
@@ -872,7 +872,7 @@ function html(webview: vscode.Webview): string {
         ? '<div>この書式で ' + esc(e.pages) + '・400字詰換算 ' + esc(e.genko) + '</div>' +
           '<div>本文 ' + esc(e.chars) + '字（スペースを含めると ' + esc(e.charsWithSpaces) + '字）</div>' +
           '<div>文字の大きさ 約' + esc(e.fontPt) + 'pt' + (e.small ? '（かなり小さくなります）' : '') + '</div>'
-        : "原稿を開くと表示します";
+        : "原稿を開くと表示します。";
 
     }
 

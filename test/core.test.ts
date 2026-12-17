@@ -479,14 +479,14 @@ test("応募先：保存する前の確かめ", () => {
   const others = parseEntries([{ name: "汎用", format: { chars: 40, lines: 30 } }, { name: "応募先A", format: { wordFile: "C:\\a.docx" } }]);
   const grid = (chars: number, lines: number, marginMm = 25) => ({ name: "新しい賞", format: { chars, lines, marginMm } });
   assert.equal(validateEntry(grid(40, 30), others), undefined);
-  assert.equal(validateEntry({ ...grid(40, 30), name: "　" }, others), "名前を入れてください");
-  assert.equal(validateEntry({ ...grid(40, 30), name: "応募先A" }, others), "「応募先A」という応募先はもうあります");
+  assert.equal(validateEntry({ ...grid(40, 30), name: "　" }, others), "名前を入れてください。");
+  assert.equal(validateEntry({ ...grid(40, 30), name: "応募先A" }, others), "「応募先A」という応募先はもうあります。");
   assert.equal(validateEntry({ ...grid(40, 30), name: "応募先A" }, others, "応募先A"), undefined); // 名前を変えずに編集
-  assert.equal(validateEntry(grid(0, 30), others), "字数と行数は1以上の整数で入れてください");
-  assert.equal(validateEntry(grid(40, 30, 70), others), "余白は5〜60mmで入れてください");
-  assert.equal(validateEntry({ name: "W", format: { wordFile: "" } }, others), "Word ファイルを選んでください");
-  assert.equal(validateEntry({ name: "W", format: { wordFile: "C:\\a.doc" } }, others), "Word ファイルは .docx を選んでください");
-  assert.equal(validateEntry({ ...grid(40, 30), rules: { minChars: 5, maxChars: 1 } }, others), "文字数の下限が上限より大きくなっています");
+  assert.equal(validateEntry(grid(0, 30), others), "字数と行数は1以上の整数で入れてください。");
+  assert.equal(validateEntry(grid(40, 30, 70), others), "余白は5〜60mmで入れてください。");
+  assert.equal(validateEntry({ name: "W", format: { wordFile: "" } }, others), "Word ファイルを選んでください。");
+  assert.equal(validateEntry({ name: "W", format: { wordFile: "C:\\a.doc" } }, others), "Word ファイルは .docx を選んでください。");
+  assert.equal(validateEntry({ ...grid(40, 30), rules: { minChars: 5, maxChars: 1 } }, others), "文字数の下限が上限より大きくなっています。");
   assert.deepEqual(presetOf("新しい賞", { chars: 39, lines: 16 }), { name: "新しい賞", chars: 39, lines: 16, vertical: true, font: "ＭＳ 明朝", marginMm: 25, description: undefined });
 });
 

@@ -106,20 +106,20 @@ export function parseEntries(raw: unknown): Entry[] {
  */
 export function validateEntry(entry: Entry, others: Entry[], original?: string): string | undefined {
   const name = entry.name.trim();
-  if (name === "") return "名前を入れてください";
-  if (name !== original && others.some((e) => e.name === name)) return `「${name}」という応募先はもうあります`;
+  if (name === "") return "名前を入れてください。";
+  if (name !== original && others.some((e) => e.name === name)) return `「${name}」という応募先はもうあります。`;
   const f = entry.format;
   if (isWordFormat(f)) {
-    if (f.wordFile.trim() === "") return "Word ファイルを選んでください";
-    if (!/\.docx$/i.test(f.wordFile.trim())) return "Word ファイルは .docx を選んでください";
+    if (f.wordFile.trim() === "") return "Word ファイルを選んでください。";
+    if (!/\.docx$/i.test(f.wordFile.trim())) return "Word ファイルは .docx を選んでください。";
   } else {
-    if (!positiveInt(f.chars) || !positiveInt(f.lines)) return "字数と行数は1以上の整数で入れてください";
+    if (!positiveInt(f.chars) || !positiveInt(f.lines)) return "字数と行数は1以上の整数で入れてください。";
     const m = f.marginMm ?? DEFAULT_MARGIN_MM;
-    if (!(m >= 5 && m <= 60)) return "余白は5〜60mmで入れてください";
+    if (!(m >= 5 && m <= 60)) return "余白は5〜60mmで入れてください。";
   }
   const r = entry.rules ?? {};
-  if (r.minPages !== undefined && r.maxPages !== undefined && r.minPages > r.maxPages) return "枚数の下限が上限より大きくなっています";
-  if (r.minChars !== undefined && r.maxChars !== undefined && r.minChars > r.maxChars) return "文字数の下限が上限より大きくなっています";
+  if (r.minPages !== undefined && r.maxPages !== undefined && r.minPages > r.maxPages) return "枚数の下限が上限より大きくなっています。";
+  if (r.minChars !== undefined && r.maxChars !== undefined && r.minChars > r.maxChars) return "文字数の下限が上限より大きくなっています。";
   return undefined;
 }
 
