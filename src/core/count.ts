@@ -140,6 +140,19 @@ export function formatNumber(n: number): string {
   return n.toLocaleString("ja-JP");
 }
 
+/**
+ * 3桁区切りの数を、width 桁の数と同じ幅になるよう左を空白で埋めて右寄せにする。
+ * 等幅でないフォントでもそろうように、数字1文字分の空白（U+2007）と
+ * カンマと同じ幅の空白（U+2008）で埋める。width 桁を超える数はそのまま返す。
+ */
+export function alignNumber(n: number, width: number): string {
+  const text = formatNumber(n);
+  const digits = text.replace(/[^0-9]/g, "").length;
+  const commas = text.length - digits;
+  const wantCommas = Math.floor((width - 1) / 3);
+  return "\u2008".repeat(Math.max(0, wantCommas - commas)) + "\u2007".repeat(Math.max(0, width - digits)) + text;
+}
+
 export function formatSignedNumber(n: number): string {
   return (n < 0 ? "−" : "+") + formatNumber(Math.abs(n));
 }

@@ -2,7 +2,7 @@ import { DEFAULT_ENTRY, isWordFormat, outputFileName, parseEntries, presetOf, va
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseRuby, splitLines, stripRuby, charLength } from "../src/core/text";
-import { measure, formatGenko, formatSignedGenko, estimate, countWrappedLines } from "../src/core/count";
+import { measure, formatGenko, formatSignedGenko, estimate, countWrappedLines, alignNumber } from "../src/core/count";
 import { computeLayout, paragraphXml, buildDocx } from "../src/core/docx";
 import JSZip from "jszip";
 
@@ -498,4 +498,15 @@ test("Word 出力のファイル名：原稿のファイル名_応募先の名�
   // 最後の空白とピリオドは取り除く。何も残らなければ「応募先」
   assert.equal(outputFileName("原稿", "賞 ..."), "原稿_賞.docx");
   assert.equal(outputFileName("原稿", "..."), "原稿_応募先.docx");
+});
+
+test("alignNumber：数字幅とカンマ幅の空白で右寄せにする", () => {
+  const F = "\u2007", P = "\u2008";
+  assert.equal(alignNumber(819, 5), P + F + F + "819");
+  assert.equal(alignNumber(1164, 5), F + "1,164");
+  assert.equal(alignNumber(12345, 5), "12,345");
+  assert.equal(alignNumber(123456, 5), "123,456");
+  assert.equal(alignNumber(9, 2), F + "9");
+  assert.equal(alignNumber(10, 2), "10");
+  assert.equal(alignNumber(5, 1), "5");
 });
