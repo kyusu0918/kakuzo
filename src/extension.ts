@@ -6,7 +6,7 @@ import { Decorator } from "./decorations";
 import { initLog } from "./log";
 import { PanelProvider } from "./panel";
 import { FormatLibrary } from "./formats";
-import { Preview } from "./preview";
+import { Preview, PREVIEW_VIEW_TYPE } from "./preview";
 import { SceneOutline } from "./sceneOutline";
 import { Selection } from "./selection";
 import { StatusView } from "./statusBar";
@@ -25,6 +25,12 @@ export function activate(context: vscode.ExtensionContext): void {
   const panel = new PanelProvider(tracker, selection, preview);
   const checker = new StyleChecker();
   context.subscriptions.push(tracker, status, decorator, formats, selection, preview, panel, checker);
+  // VS Code を開き直したとき、開いたままだったプレビューを作り直す
+  context.subscriptions.push(
+    vscode.window.registerWebviewPanelSerializer(PREVIEW_VIEW_TYPE, {
+      deserializeWebviewPanel: async (webviewPanel) => preview.restore(webviewPanel),
+    })
+  );
   context.subscriptions.push(
     vscode.languages.registerCodeActionsProvider({ scheme: "file", language: "plaintext" }, checker, {
       providedCodeActionKinds: StyleChecker.kinds,
@@ -86,7 +92,10 @@ export function activate(context: vscode.ExtensionContext): void {
       preview.follow(editor);
     }),
     vscode.window.onDidChangeTextEditorSelection((e) => preview.reveal(e.textEditor)),
-    vscode.window.onDidChangeVisibleTextEditors(() => decorator.updateAll()),
+    vscode.window.onDidChangeVisibleTextEditors(() => {
+      decorator.updateAll();
+      preview.adopt();
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("kakuzo.targetFolders") || e.affectsConfiguration("kakuzo.dayBoundary")) {
         void tracker.checkDay().then(() => tracker.scanAll());

@@ -9,6 +9,16 @@ import { isTargetDocument } from "./target";
 /** プレビューの括弧の色（紙の色の背景なので、ライトテーマ向けの色を使う） */
 const PAPER_COLORS = { kagikakko: "#2e7d32", nijuKagikakko: "#1565c0", yamakakko: "#8d5524", rt: "#555" };
 
+/** プレビューの種類の名前（VS Code を開き直したときの復元にも使う） */
+export const PREVIEW_VIEW_TYPE = "kakuzo.preview";
+
+/** 今開いているタブの原稿（アクティブなタブが原稿でなければ、見えている原稿のタブ） */
+function currentManuscript(): vscode.TextDocument | undefined {
+  const active = vscode.window.activeTextEditor?.document;
+  if (isTargetDocument(active)) return active;
+  return vscode.window.visibleTextEditors.map((e) => e.document).find((d) => isTargetDocument(d));
+}
+
 export class Preview implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private doc: vscode.TextDocument | undefined;
@@ -37,23 +47,54 @@ export class Preview implements vscode.Disposable {
     if (this.panel) {
       this.panel.reveal(vscode.ViewColumn.Beside, true);
     } else {
-      this.panel = vscode.window.createWebviewPanel(
-        "kakuzo.preview",
-        "プレビュー",
-        { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
-        { enableScripts: true, retainContextWhenHidden: true }
+      this.attach(
+        vscode.window.createWebviewPanel(
+          PREVIEW_VIEW_TYPE,
+          "プレビュー",
+          { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+          { enableScripts: true, retainContextWhenHidden: true }
+        )
       );
-      this.panel.webview.html = shell(this.panel.webview);
-      this.panel.webview.onDidReceiveMessage((m) => void this.onMessage(m), undefined, this.disposables);
-      this.panel.onDidDispose(() => (this.panel = undefined), undefined, this.disposables);
     }
     this.render(0);
+  }
+
+  /**
+   * VS Code を開き直したとき、前に開いていたプレビューを作り直す。
+   * 表示するのは、その時点で開いているタブの原稿（原稿のタブがなければ、開いたときに表示する）
+   */
+  restore(panel: vscode.WebviewPanel): void {
+    if (this.panel) {
+      // すでにプレビューがあるなら、2つ目は作らない
+      panel.dispose();
+      return;
+    }
+    panel.webview.options = { enableScripts: true };
+    this.attach(panel);
+    this.doc = currentManuscript();
+    this.render(0);
+  }
+
+  private attach(panel: vscode.WebviewPanel): void {
+    this.panel = panel;
+    panel.webview.html = shell(panel.webview);
+    panel.webview.onDidReceiveMessage((m) => void this.onMessage(m), undefined, this.disposables);
+    panel.onDidDispose(() => (this.panel = undefined), undefined, this.disposables);
   }
 
   /** エディタが切り替わったとき、対象の原稿ならプレビューも切り替える */
   follow(editor: vscode.TextEditor | undefined): void {
     if (!this.panel || !editor || !isTargetDocument(editor.document) || editor.document === this.doc) return;
     this.doc = editor.document;
+    this.render(0);
+  }
+
+  /** 見えているタブが変わったとき、まだ原稿を表示していなければ表示する（復元の直後など） */
+  adopt(): void {
+    if (!this.panel || (this.doc && !this.doc.isClosed)) return;
+    const doc = currentManuscript();
+    if (!doc) return;
+    this.doc = doc;
     this.render(0);
   }
 
@@ -83,8 +124,13 @@ export class Preview implements vscode.Disposable {
 
   private async post(): Promise<void> {
     const panel = this.panel;
+    if (!panel) return;
     const doc = this.doc;
-    if (!panel || !doc) return;
+    if (!doc) {
+      panel.title = "プレビュー";
+      void panel.webview.postMessage({ type: "render", body: "", note: "原稿のタブを開くと表示します", mode: "manuscript" });
+      return;
+    }
     if (doc.isClosed) {
       void panel.webview.postMessage({ type: "render", body: "", note: "原稿が閉じられました", mode: "manuscript" });
       return;

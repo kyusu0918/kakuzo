@@ -31,7 +31,8 @@
     "公募"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onWebviewPanel:kakuzo.preview"
   ],
   "main": "./dist/extension.js",
   "contributes": {
